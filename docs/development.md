@@ -320,7 +320,7 @@ A release is made from `develop`. Since `develop` only accepts pull requests, th
 
     This starts the `CI-CD` workflow. A release does not run the test matrix and the differential gate again: the push of the merged commit to `develop` ran them on exactly this tree, and the job `tested on develop` waits for that run and fails unless it succeeded (or if there is none, or the tag is not on `develop`), so the tag can be pushed right after the merge. Then the workflow builds the distributions (`build`), publishes them to [pypi](https://pypi.org/project/pkpdutils/) and creates the GitHub release from `release-notes/x.y.z.md` (`release`) and fast-forwards `main` to the tagged commit (`sync-main`). Check the version before pushing, a tag cannot be moved or deleted afterwards. If the run on `develop` failed, re-run its failed jobs and then those of the release.
 
-    The path of a release up to the upload can be tried without a tag: run the `CI-CD` workflow on `develop` by hand with `dry_run` (`gh workflow run ci-cd.yml --ref develop -f dry_run=true`), which runs `tested on develop` and `build` for the newest commit of `develop`, checks the release notes of the version of the package and publishes nothing.
+    The path of a release up to the upload can be tried without a tag: run the `CI-CD` workflow on `develop` by hand with `dry_run` (`gh workflow run ci-cd.yml --ref develop -f dry_run=true`), which runs `tested on develop` and `build` for the newest commit of `develop`, checks the release notes of the version of the package (a development version `x.y.z.devN` has none, so the dry run of a release is made once the version is finalized) and publishes nothing.
 
 8. test the installation from pypi in a fresh environment:
 
