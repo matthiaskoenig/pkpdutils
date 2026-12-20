@@ -35,3 +35,5 @@ examples/**/results/
 docs/superpowers/
 .claude/plans/
 .claude/specs/
+
+/scripts/playground/node_modules/

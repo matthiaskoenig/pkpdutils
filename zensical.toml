@@ -13,10 +13,12 @@ edit_uri = "edit/develop/docs/"
 # the card grid of the gallery, see `docs/stylesheets/extra.css`
 extra_css = [
   "stylesheets/extra.css",
+  "playground/scratchpad.css",
 ]
 
 # MathJax for the formulas of the user guide (pymdownx.arithmatex)
 extra_javascript = [
+  "playground/scratchpad.mjs",
   "javascripts/mathjax.js",
   "https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js",
 ]
@@ -24,6 +26,7 @@ extra_javascript = [
 nav = [
   { "Home" = "index.md" },
   { "Installation" = "installation.md" },
+  { "Browser scratchpad" = "playground.md" },
   { "Data formats" = "formats.md" },
   { "Workflows" = "workflows.md" },
   { "Gallery" = "gallery.md" },
