@@ -110,7 +110,7 @@ if TYPE_CHECKING:
     # the lazy `plot` of `__getattr__` as a name a type checker resolves
     from pkpdutils import plot as plot
 
-__version__ = "2.1.0.dev0"
+__version__ = "2.1.0"
 
 __all__ = [
     "Q_",
