@@ -228,7 +228,16 @@ Build the site into `site/`:
 uv run zensical build --clean --strict
 ```
 
-The build is strict: a broken link or a missing page fails it, in continuous integration as well.
+The strict build fails on broken links and missing pages. For a working [browser scratchpad](playground.md), run these additional commands after the clean build. The editor uses Node.js and the analysis bundle uses uv and the pinned WebAssembly runtimes.
+
+```bash
+npm ci --prefix scripts/playground --ignore-scripts
+node scripts/playground/build.mjs site/playground
+uv run python scripts/build_playground.py
+python -m http.server 8792 --bind 127.0.0.1 --directory site
+```
+
+Open [the local home page](http://127.0.0.1:8792/) or run `npm test --prefix scripts/playground -- http://127.0.0.1:8792/` in another terminal with Chrome installed. The browser test runs the editable examples against the wheel built from this checkout. `scripts/playground_runner.py` projects the Python results into plots and tables. `scripts/playground_bridge.py` passes the NCA request to the browser build of pkpdutils-core through its versioned JSON interface. When upgrading the Rust kernel, update both its version and npm integrity digest in `scripts/build_playground.py`.
 
 For writing, the preview rebuilds on save:
 

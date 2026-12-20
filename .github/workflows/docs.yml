@@ -51,6 +51,19 @@ jobs:
       - name: Generate the agent facing files
         # llms.txt, llms-full.txt and the markdown of every page
         run: uv run python scripts/llms_txt.py
+      - name: Bundle the Pyodide scratchpad
+        run: |
+          npm ci --prefix scripts/playground --ignore-scripts
+          node scripts/playground/build.mjs site/playground
+          uv run python scripts/build_playground.py
+      - name: Run the scratchpad in Chrome
+        run: |
+          preview=$(mktemp -d)
+          ln -s "$PWD/site" "$preview/pkpdutils"
+          python -m http.server 8792 --bind 127.0.0.1 --directory "$preview" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          npm test --prefix scripts/playground -- http://127.0.0.1:8792/pkpdutils/
       - name: Upload the site
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
