@@ -191,11 +191,11 @@ wheels = [
 
 [[package]]
 name = "filelock"
-version = "4.2.6"
+version = "4.7.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/35/6c/730b340182f1fd74d4ef8d3f35431ce84f8f97b1a1f2afd145174b7bb047/filelock-4.2.6.tar.gz", hash = "sha256:ee7af8ede36dcaf12e1016d9f7c3a63ecd5497d46f85dab21b8c779b8f944e97", size = 661339, upload-time = "2026-10-31T15:10:16.889Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/31/6a97257d2f6c287adae314ac5cdaf20fd89d700497daacbb16b9fa415b73/filelock-4.7.0.tar.gz", hash = "sha256:e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076", size = 776112, upload-time = "2026-12-18T23:46:05.467Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/8d/3f849fcb79359259737bc2d8ddcaee6149ffb773239a260c9ff20179736f/filelock-4.2.6-py3-none-any.whl", hash = "sha256:fd7d4fca497bf3e3d0945a13261f8e684f2aef12ce7cf76aef26e13bf7388b88", size = 164378, upload-time = "2026-10-31T15:10:15.322Z" },
+    { url = "https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl", hash = "sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b", size = 250968, upload-time = "2026-12-18T23:46:03.958Z" },
 ]
 
 [[package]]
@@ -722,7 +722,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8" },
     { name = "rich", specifier = ">=14.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.6" },
-    { name = "sbmlsim-core", specifier = ">=0.37.0" },
+    { name = "sbmlsim-core", specifier = ">=0.99.0" },
     { name = "scipy", specifier = ">=1.15.0" },
     { name = "tox", marker = "extra == 'dev'", specifier = ">=4.61.2,!=4.67.5" },
     { name = "ty", marker = "extra == 'dev'", specifier = ">=0.0.104" },
@@ -1109,17 +1109,17 @@ wheels = [
 
 [[package]]
 name = "sbmlsim-core"
-version = "0.42.0"
+version = "0.99.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/11/f5bbe48554e1429ba838dcd90ac98e922f143f5f7ea7daca1e9610fc9f82/sbmlsim_core-0.42.0-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:558dbb1ea551d4aa76d058998c85bdde4e0b507c6402fec37e68ad6ec58d30eb", size = 15696280, upload-time = "2026-11-28T09:30:38.98Z" },
-    { url = "https://files.pythonhosted.org/packages/c0/75/e2feacabaa6987a62ebb87f967ab53558fc2fda86521e59f28990f36c084/sbmlsim_core-0.42.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:4cc1e665d05987346c0aacd762f94a3c55f8639653916151a2d4b45f6b4198d8", size = 14721460, upload-time = "2026-11-28T09:30:42.128Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/89/20cc5495c25e8a3005d617844e42dbbcf960b28d3db493db5683eacec55d/sbmlsim_core-0.42.0-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:4fe36c97f4e87d4568213c06c2298ac542a9a50cf1bc8e647cdb02e5fce0fb74", size = 13741474, upload-time = "2026-11-28T09:30:45.179Z" },
-    { url = "https://files.pythonhosted.org/packages/a8/a6/b107ee521b22d68675c839bd72417b0b78a30059c8ac7ac0919795585555/sbmlsim_core-0.42.0-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f3042fc72eaa79932244e4c8be7bccf133377461eaea98e0ca97574ca3363660", size = 15065609, upload-time = "2026-11-28T09:30:48.657Z" },
-    { url = "https://files.pythonhosted.org/packages/7e/60/4b8f0fba23fe916c8696f5eaa47dd8ee7a58fbd0f6b9574b7941328d469a/sbmlsim_core-0.42.0-cp312-abi3-win_amd64.whl", hash = "sha256:2f091ddea62756081a9d943510302effc407ed10f43573ad8dc453c185ac7781", size = 14943889, upload-time = "2026-11-28T09:30:51.872Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/57/1845f1f43da4bafcda8e4343891378925c873e130b307e533f2137e6880c/sbmlsim_core-0.99.0-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:67fd20de111d5a361394f61a7c6fdfd11ba4595300859f13edf68b8f7e615990", size = 22699308, upload-time = "2026-12-20T02:53:13.377Z" },
+    { url = "https://files.pythonhosted.org/packages/af/ad/592f46d7df415d43a606e6de679e6e247dd2c7f54e28c2ff9e787a770933/sbmlsim_core-0.99.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:041c43e669a0973e76bc1f8734de414d34697c01ea182cc1f6da7751059a6e2c", size = 21467578, upload-time = "2026-12-20T02:53:16.306Z" },
+    { url = "https://files.pythonhosted.org/packages/23/bf/1e7bc42fcac14cb578845ecc64ac7ea80ee327f8841b44029fb7f0a3bacd/sbmlsim_core-0.99.0-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:7c7a874287a1da711f2c5f136e22b414cd01a83f9056541bdeab4641fb9b185d", size = 20112967, upload-time = "2026-12-20T02:53:19.005Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/b1/32bb167bdc55d42cbf9a9867c77dcde683f2fc933707e3a2e3abdd6d113c/sbmlsim_core-0.99.0-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:b4a098e7cd98a3894ecc1107ae9ad13f2943cba89ad2f7833777724ce00dd11f", size = 21797188, upload-time = "2026-12-20T02:53:22.467Z" },
+    { url = "https://files.pythonhosted.org/packages/70/a3/0f309bed2eb2364a7317c4746baa1c1845bdf38f6e3c1eb39002a6ad7ccc/sbmlsim_core-0.99.0-cp312-abi3-win_amd64.whl", hash = "sha256:2c6fdb5830fcb4d0fda6ecf4b6151e995ef75f734e34fd9fb7b497adbabeef20", size = 22051726, upload-time = "2026-12-20T02:53:25.6Z" },
 ]
 
 [[package]]
