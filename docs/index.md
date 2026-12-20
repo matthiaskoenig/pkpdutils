@@ -33,6 +33,8 @@ The methods behind the package are cited in [References](references.md).
 
 ## Quickstart
 
+Install `python -m pip install "pkpdutils[plot]"` for this example. The analysis and summary table also work with the base package if you omit the plotting import and final plot call.
+
 A study of twelve subjects in three dose groups, from the event table it arrives in to the parameter table and the figure of the report. The table is [study.csv](data/study.csv), which the first walk-through of [Workflows](workflows.md) builds:
 
 ```python

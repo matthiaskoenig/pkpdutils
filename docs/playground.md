@@ -1,6 +1,6 @@
 # Browser scratchpad
 
-Open the [scratchpad on the home page](index.md#try-pkpdutils) to run Python without installing anything. The first run downloads Pyodide, NumPy, pandas, SciPy, the pkpdutils wheel and the Rust analysis kernel. The worker reuses these packages for subsequent runs. Your inputs and calculations stay in the browser unless the code you run makes a network request. Run only code you trust.
+Open the [scratchpad on the home page](index.md#try-pkpdutils) to run Python without installing anything. The first run downloads Pyodide, NumPy, pandas, the pkpdutils wheel and the Rust analysis kernel. The caffeine example runs without SciPy. The first fitting example loads SciPy once per worker. For custom code that selects a statistical function dynamically, include `import scipy` in the cell to request it explicitly. The worker reuses these packages for subsequent runs. Your inputs and calculations stay in the browser unless the code you run makes a network request. Run only code you trust.
 
 ## Explore the examples
 

@@ -6,7 +6,6 @@ from typing import Any, Literal
 
 import numpy as np
 from sbmlsim_core.chart import Chart, ChartAxis, ChartPlot
-from scipy.stats import t as student_t
 
 from pkpdutils.nca.intervals import INTERVAL_DIM, INTERVAL_PREFIX
 from pkpdutils.nca.options import NCAOptions, decode_flags
@@ -34,6 +33,7 @@ from pkpdutils.plot._common import (
     value_axis,
 )
 from pkpdutils.plot.style import DEFAULT_STYLE, PlotStyle
+from pkpdutils.stats._distributions import student_t_isf
 from pkpdutils.timecourse import Dosing, Route, Timecourse, Timecourses
 
 #: the fonts of the charts of the module: plot titles in matplotlib's
@@ -192,7 +192,7 @@ def _terminal_band(
     if s_tt <= 0:
         return None
     residual_sd = stderr * np.sqrt(s_tt)
-    quantile = student_t.ppf(0.5 + ci_level / 2.0, n - 2)
+    quantile = student_t_isf((1.0 - ci_level) / 2.0, n - 2)
     half = quantile * residual_sd * np.sqrt(1.0 / n + (t_grid - x_mean) ** 2 / s_tt)
     predicted = intercept - lambda_z * t_grid
     return np.exp(predicted - half), np.exp(predicted + half)
@@ -226,7 +226,7 @@ def _thalf_interval(
         np.isfinite(lambda_z) and np.isfinite(stderr) and np.isfinite(n) and n >= 3
     ):
         return np.nan, np.nan
-    quantile = student_t.ppf(0.5 + ci_level / 2.0, int(n) - 2)
+    quantile = student_t_isf((1.0 - ci_level) / 2.0, int(n) - 2)
     upper_rate = lambda_z + quantile * stderr
     lower_rate = lambda_z - quantile * stderr
     high = np.log(2.0) / lower_rate if lower_rate > 0 else np.inf

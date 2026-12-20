@@ -230,6 +230,20 @@ jobs:
         test -n "$version" && test -f "release-notes/${version}.md"
     - name: Build package
       run: uvx hatch build
+    - name: Exercise NCA from the standard wheel
+      run: |
+        uv venv --python 3.14 .wheel-test
+        uv pip install --python .wheel-test/bin/python dist/*.whl
+        .wheel-test/bin/python - <<'PYTHON'
+        from importlib.util import find_spec
+        from math import isclose
+        from runpy import run_path
+
+        assert find_spec("scipy") is None
+        assert find_spec("sbmlsim_core") is None
+        example = run_path("scripts/playground/examples/caffeine.py")
+        assert isclose(example["q"]["auc_last"].magnitude, 22.666513991677803)
+        PYTHON
     - name: Check the package
       run: uvx twine check dist/*
     - name: Upload the distributions

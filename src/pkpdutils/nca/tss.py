@@ -41,12 +41,12 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 import xarray as xr
-from scipy.optimize import least_squares
-from scipy.stats import t as student_t
 
+from pkpdutils._optional import require_scipy
 from pkpdutils.nca.intervals import INTERVAL_DIM
 from pkpdutils.nca.result import NCAResult
 from pkpdutils.nca.terminal import window_statistics
+from pkpdutils.stats._distributions import student_t_isf
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,14 @@ class TSSResult:
         if self.c_ss is not None:
             frame["c_ss"] = self.c_ss.to_numpy().reshape(-1)
         return frame
+
+
+def least_squares(*args: Any, **kwargs: Any) -> Any:
+    """Load the optimizer only for the Python monoexponential fallback."""
+    require_scipy("fit")
+    from scipy.optimize import least_squares as solve
+
+    return solve(*args, **kwargs)
 
 
 def _monoexponential_row(
@@ -252,11 +260,15 @@ def _stepwise(
     stats = window_statistics(time, value, valid)
     with np.errstate(divide="ignore", invalid="ignore"):
         t_statistic = np.abs(stats["slope"]) / stats["se_slope"]
-        p_value = 2.0 * student_t.sf(t_statistic, stats["n"] - 2.0)
+        # A two-sided p value exceeds alpha exactly below the upper
+        # alpha/2 quantile. All windows of the same size share that cutoff.
+        degrees, inverse = np.unique(stats["n"] - 2.0, return_inverse=True)
+        cutoffs = np.array([student_t_isf(alpha / 2.0, df) for df in degrees])
+        below = t_statistic < cutoffs[inverse].reshape(t_statistic.shape)
         # an exact straight line has no residual scatter: a slope of 0 is no
         # trend, any other slope is one, whatever the t statistic does there
         exact = stats["se_slope"] == 0.0
-        no_trend = np.where(exact, stats["slope"] == 0.0, p_value > alpha)
+        no_trend = np.where(exact, stats["slope"] == 0.0, below)
     no_trend = no_trend & np.isfinite(stats["n"])
     first = no_trend.argmax(axis=1)
     return np.where(

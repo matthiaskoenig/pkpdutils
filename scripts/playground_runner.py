@@ -1,5 +1,6 @@
 """Run an editable Python cell and project pkpdutils results onto browser charts."""
 
+import ast
 import json
 import linecache
 import math
@@ -10,6 +11,54 @@ from typing import Any
 import numpy as np
 
 from pkpdutils import FitResult, NCAResult, Timecourse
+
+# The WebAssembly kernel has the NCA entry point but lacks native distribution
+# functions. Load the optional wheel before execution, never replay a user's cell.
+_SCIPY_NAMES = {
+    "scipy",
+    "stats",
+    "fit",
+    "fit_table",
+    "fit_timecourse",
+    "fit_timecourses",
+    "fit_rows",
+    "fit_row",
+    "compare_models",
+    "compare",
+    "meta_analysis",
+    "power_tost",
+    "sample_size_tost",
+    "time_to_steady_state",
+    "summarize",
+    "ratio",
+    "bioequivalence",
+    "tost",
+    "proportionality_test",
+    "ddi_classification",
+}
+
+
+def needs_scipy(source: str) -> bool:
+    """Recognize optional imports and API calls, including aliases."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias) and (
+            node.name == "*" or node.name.split(".")[0] in _SCIPY_NAMES
+        ):
+            return True
+        if (
+            isinstance(node, ast.ImportFrom)
+            and (node.module or "").split(".")[0] == "scipy"
+        ):
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in _SCIPY_NAMES:
+            return True
+        if isinstance(node, ast.Name) and node.id in _SCIPY_NAMES:
+            return True
+    return False
 
 
 def _series(name: str, x: np.ndarray, y: np.ndarray, mode: str) -> dict[str, Any]:

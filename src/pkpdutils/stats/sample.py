@@ -17,8 +17,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 from pint import DimensionalityError, OffsetUnitCalculusError
-from scipy.stats import t as student_t
 
+from pkpdutils.stats._distributions import student_t_isf
 from pkpdutils.units import Q_, parse_unit
 
 logger = logging.getLogger(__name__)
@@ -301,7 +301,7 @@ def exp_t_interval(
     _check_ci_level(ci_level)
     if not np.isfinite(se) or not df > 0:
         return float("nan"), float("nan")
-    tq = float(student_t.isf((1.0 - ci_level) / 2.0, df))
+    tq = float(student_t_isf((1.0 - ci_level) / 2.0, df))
     return float(np.exp(center - tq * se)), float(np.exp(center + tq * se))
 
 
@@ -877,7 +877,7 @@ def summarize(
         if scale is Scale.LOG:
             ci = exp_t_interval(mu, float(sigma / np.sqrt(n)), float(n - 1), ci_level)
         else:
-            tq = float(student_t.isf((1.0 - ci_level) / 2.0, n - 1))
+            tq = float(student_t_isf((1.0 - ci_level) / 2.0, n - 1))
             ci = (mean - tq * se, mean + tq * se)
     else:
         ci = (nan, nan)

@@ -38,7 +38,6 @@ import logging
 import warnings
 
 import numpy as np
-from scipy.stats import norm
 
 from pkpdutils.nca.options import (
     BootstrapDistribution,
@@ -49,6 +48,7 @@ from pkpdutils.nca.options import (
 )
 from pkpdutils.parallel import resolve_workers
 from pkpdutils.result import base_name, nan_percentile
+from pkpdutils.stats._distributions import normal_isf
 from pkpdutils.timecourse import Timecourses
 
 logger = logging.getLogger(__name__)
@@ -467,7 +467,7 @@ def reduce_replicates(
         parameters.
     """
     alpha = 1.0 - ci_level
-    z = float(norm.isf(alpha / 2.0))
+    z = float(normal_isf(alpha / 2.0))
     out: dict[str, np.ndarray] = {}
     n_values = None if n_subjects is None else np.asarray(n_subjects, dtype=np.float64)
     sqrt_n = None if n_values is None else np.sqrt(n_values)
@@ -799,7 +799,7 @@ def delta(
                 # have a variance outside the floating-point range.
                 np.hypot.at(standard_error, rows, derivative * se[rows, cols])
     alpha = 1.0 - options.ci_level
-    z = float(norm.isf(alpha / 2.0))
+    z = float(normal_isf(alpha / 2.0))
     n_subjects = (
         None
         if timecourses.n_subjects is None

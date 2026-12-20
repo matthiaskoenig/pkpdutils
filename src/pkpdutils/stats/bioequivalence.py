@@ -32,11 +32,10 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-from scipy.stats import chi2
-from scipy.stats import f as f_distribution
-from scipy.stats import t as student_t
 
+from pkpdutils._optional import require_scipy
 from pkpdutils.result import ParameterResult
+from pkpdutils.stats._distributions import student_t_isf, student_t_sf
 from pkpdutils.stats.ratio import RatioResult, ratio
 from pkpdutils.stats.sample import (
     ParameterSample,
@@ -444,8 +443,8 @@ def _crossover(
     period = float(d_a.mean() + d_b.mean())
     carryover = float(u_a.mean() - u_b.mean())
     se_u = float(np.sqrt(sigma_u2 * factor))
-    p_period = float(2.0 * student_t.sf(abs(period / se), df))
-    p_sequence = float(2.0 * student_t.sf(abs(carryover / se_u), df))
+    p_period = float(2.0 * student_t_sf(abs(period / se), df))
+    p_sequence = float(2.0 * student_t_sf(abs(carryover / se_u), df))
     return effect, se, df, float(2.0 * sigma_d2), p_period, p_sequence, int(x.size)
 
 
@@ -793,6 +792,9 @@ def _replicate(test: ParameterSample, reference: ParameterSample) -> _ReplicateF
     with np.errstate(divide="ignore", invalid="ignore"):
         f_values = anova["mean_sq"].to_numpy() / denominators
     anova["f"] = np.where(anova["source"] == "residual", np.nan, f_values)
+    require_scipy()
+    from scipy.stats import f as f_distribution
+
     anova["p_value"] = np.where(
         np.isfinite(anova["f"].to_numpy()) & (anova["df"].to_numpy() > 0),
         f_distribution.sf(
@@ -869,10 +871,10 @@ def _with_limits(
     se, df = parameter.se_log, parameter.df
     if se > 0 and np.isfinite(se) and df > 0:
         p_lower = float(
-            student_t.sf((parameter.log_ratio - np.log(limits[0])) / se, df)
+            student_t_sf((parameter.log_ratio - np.log(limits[0])) / se, df)
         )
         p_upper = float(
-            student_t.sf((np.log(limits[1]) - parameter.log_ratio) / se, df)
+            student_t_sf((np.log(limits[1]) - parameter.log_ratio) / se, df)
         )
     else:
         p_lower = p_upper = float("nan")
@@ -986,10 +988,12 @@ def rsabe_criterion(
     scaled = theta * s2_wr
     estimate = difference**2 - scaled
     bound_difference = (
-        abs(difference)
-        + float(student_t.ppf(1.0 - alpha, df_difference)) * se_difference
+        abs(difference) + float(student_t_isf(alpha, df_difference)) * se_difference
     ) ** 2
-    bound_scaled = scaled * df_wr / float(chi2.ppf(1.0 - alpha, df_wr))
+    require_scipy()
+    from scipy.stats import chi2
+
+    bound_scaled = scaled * df_wr / float(chi2.isf(alpha, df_wr))
     return float(
         estimate
         + np.sqrt(
@@ -1021,6 +1025,9 @@ def _sd_ratio_upper(s2_wt: float, df_wt: float, s2_wr: float, df_wr: float) -> f
         return float("nan")
     if not s2_wr > 0:
         return float("inf")
+    require_scipy()
+    from scipy.stats import f as f_distribution
+
     return float(np.sqrt(s2_wt / s2_wr * f_distribution.ppf(0.95, df_wr, df_wt)))
 
 
@@ -1245,8 +1252,8 @@ def tost(
             cv_intra = float(np.sqrt(np.expm1(se**2 * n_test / 2.0)))
     if se > 0 and np.isfinite(se) and df > 0:
         ci = exp_t_interval(log_ratio, se, df, ci_level)
-        p_lower = float(student_t.sf((log_ratio - np.log(limits[0])) / se, df))
-        p_upper = float(student_t.sf((np.log(limits[1]) - log_ratio) / se, df))
+        p_lower = float(student_t_sf((log_ratio - np.log(limits[0])) / se, df))
+        p_upper = float(student_t_sf((np.log(limits[1]) - log_ratio) / se, df))
     else:
         logger.debug(
             "'%s' has no standard error of the log ratio, the two one-sided tests are NaN",

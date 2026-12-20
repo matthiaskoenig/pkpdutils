@@ -20,6 +20,7 @@ only.
 """
 
 import importlib
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 # the re-export makes `pkpdutils.io` reachable after `import pkpdutils`;
@@ -188,6 +189,11 @@ __all__ = [
     "time_to_steady_state",
     "ureg",
 ]
+
+
+# A wildcard import should work in the base environment.
+if find_spec("sbmlsim_core") is None:
+    __all__.remove("plot")
 
 
 def __getattr__(name: str) -> Any:
