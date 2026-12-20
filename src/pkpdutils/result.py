@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 import numpy as np
 import pandas as pd
 import xarray as xr
-from scipy.stats import t as student_t
 
 from pkpdutils.units import Q_, Quantity, parse_unit, short_unit
 
@@ -1403,7 +1402,7 @@ _STATISTICS: tuple[str, ...] = (
 
 
 def _python_statistics(values: np.ndarray, alpha: float) -> dict[str, np.ndarray]:
-    """The summary statistics of `values` over the last axis, in numpy and scipy.
+    """The summary statistics of `values` over the last axis, in NumPy with native Student quantiles.
 
     This is the reference of the kernel's `summarize`: `ParameterResult.summarize`
     uses it where the kernel is not available or the python path is forced
@@ -1436,7 +1435,12 @@ def _python_statistics(values: np.ndarray, alpha: float) -> dict[str, np.ndarray
         mean = np.nanmean(filled, axis=-1)
         sd = np.where(count > 1, np.nanstd(filled, axis=-1, ddof=1), np.nan)
         se = sd / np.sqrt(count)
-        tq = student_t.isf(alpha / 2.0, np.maximum(count - 1.0, 1.0))
+        from pkpdutils.stats._distributions import student_t_isf
+
+        # Many groups have the same size. Evaluate each quantile just once.
+        df, index = np.unique(np.maximum(count - 1.0, 1.0), return_inverse=True)
+        quantiles = np.array([student_t_isf(alpha / 2.0, n) for n in df])
+        tq = quantiles[index].reshape(count.shape)
         low, high = mean - tq * se, mean + tq * se
         # the median is percentile 50 and goes through the same helper as the
         # quartiles: `numpy.nanmedian` averages the two middle order statistics

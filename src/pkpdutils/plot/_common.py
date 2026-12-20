@@ -7,8 +7,17 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import sbmlsim_core
 import xarray as xr
+
+try:
+    import sbmlsim_core
+except ModuleNotFoundError as error:
+    if error.name != "sbmlsim_core":
+        raise
+    raise ImportError(
+        "Figures require 'pkpdutils[plot]' or 'pkpdutils[all]'."
+    ) from error
+
 from sbmlsim_core.chart import MARKERS, Chart, ChartAxis, ChartPlot
 
 from pkpdutils.plot.style import DEFAULT_STYLE, PlotStyle

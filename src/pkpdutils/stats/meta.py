@@ -17,8 +17,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from scipy.stats import chi2, norm
 
+from pkpdutils._optional import require_scipy
+from pkpdutils.stats._distributions import normal_isf, normal_sf
 from pkpdutils.stats.sample import (
     ParameterSample,
     Scale,
@@ -326,7 +327,7 @@ def _z(ci_level: float) -> float:
         \(z_{1 - \alpha/2}\).
     """
     _check_ci_level(ci_level)
-    return float(norm.isf((1.0 - ci_level) / 2.0))
+    return float(normal_isf((1.0 - ci_level) / 2.0))
 
 
 def _effect(
@@ -571,7 +572,7 @@ def _pool(
         ci_high=estimate + zq * se,
         ci_level=ci_level,
         z=float(z),
-        p_value=float(2.0 * norm.sf(abs(z))),
+        p_value=float(2.0 * normal_sf(abs(z))),
         weights=w,
         model=model,
         tau2=tau2,
@@ -659,10 +660,16 @@ def _heterogeneity(
         max(0.0, (q_scaled - df * scale) / c_scaled) if df > 0 and c_scaled > 0 else 0.0
     )
     i2 = max(0.0, 1.0 - df / q) * 100.0 if q > 0 else 0.0
+    p_value = float("nan")
+    if df > 0:
+        require_scipy()
+        from scipy.stats import chi2
+
+        p_value = float(chi2.sf(q, df))
     return Heterogeneity(
         q=q,
         df=df,
-        p_value=float(chi2.sf(q, df)) if df > 0 else float("nan"),
+        p_value=p_value,
         i2=i2,
         h2=q / df if df > 0 else float("nan"),
         tau2=tau2,

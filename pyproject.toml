@@ -43,37 +43,35 @@ dependencies = [
     # raises the floor to that release, see docs/development.md#kernel-floor
     "pkpdutils-core>=0.8.0,<0.9",
     # numerics, data structures and units
-    "numpy>=2.2.2",
-    "scipy>=1.15.0",
-    "pandas>=2.2.0",
-    "xarray>=2025.1.0",
-    "pint>=0.25.3",
-    "pydantic>=2.10.0",
-    # figures: the chart builder `sbmlsim_core.chart` and its renderer, which
-    # draw every figure of `pkpdutils.plot` (0.34.0 carries the chart builder;
-    # sbmlsim depends on pkpdutils, so the figures cannot use sbmlsim itself)
-    "sbmlsim-core>=0.99.0",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "xarray>=2026.12.0",
+    "pint>=0.26.2",
+    "pydantic>=2.14.4",
     # console output
-    "rich>=14.0.0",
+    "rich>=15.0.0",
 ]
 
 [project.optional-dependencies]
+fit = ["scipy>=1.18.1"]
+stats = ["scipy>=1.18.1"]
+plot = ["sbmlsim-core>=0.99.0"]
+all = ["pkpdutils[fit,plot,stats]"]
 dev = [
-    "bump-my-version>=1.5.1",
-    "ruff>=0.16.6",
-    "pre-commit>=4.6.2",
-    "ty>=0.0.104",
-    # 4.67.5 refuses its package staging directory when it was created under
-    # umask 002, tox-dev/tox#4357
-    "tox>=4.61.2,!=4.67.5",
-    "pytest>=9.1.1",
+    "pkpdutils[all]",
+    "bump-my-version>=1.8.8",
+    "ruff>=0.17.8",
+    "pre-commit>=4.7.0",
+    "ty>=1.5.0",
+    "tox>=4.71.1",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "pytest-xdist>=3.8",
-    "zensical>=0.0.60",
-    "mkdocstrings-python>=2.0.8",
+    "pytest-xdist>=3.9.0",
+    "zensical>=0.1.7",
+    "mkdocstrings-python>=2.0.11",
     # the 40 digit reference of the quantiles: `tests/test_quantiles.py` and
     # `scripts/reference_t_isf.py` compute the expected values with it
-    "mpmath>=1.3.0",
+    "mpmath>=1.4.1",
 ]
 
 [project.urls]

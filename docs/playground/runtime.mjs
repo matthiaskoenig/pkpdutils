@@ -16,7 +16,7 @@ export async function loadRuntime({base, progress}) {
     resource("runner.py").then(r => r.text()),
   ]);
   if (py.version !== manifest.pyodide) throw new Error("Runtime changed. Refresh this page.");
-  progress("Loading pkpdutils, NumPy, pandas and SciPy…");
+  progress("Loading pkpdutils, NumPy and pandas…");
   await py.loadPackage(manifest.wheels.map(w => new URL(w, base).href));
   py.registerJsModule("_pkpdutils_wasm", {
     version: manifest.core,
@@ -33,5 +33,14 @@ export async function loadRuntime({base, progress}) {
   py.FS.writeFile(`${site}/pkpdutils_core.py`, bridge);
   py.runPython(runner);
   const run = py.globals.get("run_cell");
-  return async source => JSON.parse(run(source));
+  const needsSciPy = py.globals.get("needs_scipy");
+  let loaded = false;
+  return async source => {
+    if (!loaded && needsSciPy(source)) {
+      progress("Loading SciPy for fitting and statistics…");
+      await py.loadPackage(manifest.scipy.map(w => new URL(w, base).href));
+      loaded = true;
+    }
+    return JSON.parse(run(source));
+  };
 }

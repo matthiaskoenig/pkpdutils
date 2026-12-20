@@ -396,3 +396,24 @@ def test_every_figure_draws_into_the_chart_it_is_given() -> None:
     assert plot_forest(meta, chart=stats, column=2) is stats
     assert [p["column"] for p in stats.spec()["plots"]] == [0, 1, 2]
     stats.svg()
+
+
+def test_plain_install_without_scipy_or_charts() -> None:
+    """Run a public analysis from a fresh interpreter with no optional engines."""
+    script = """
+import sys
+sys.modules["scipy"] = sys.modules["sbmlsim_core"] = None
+from pkpdutils import *
+
+tc = Timecourse(time=[0, 1, 2, 3, 4], value=[8, 4, 2, 1, 0.5], time_unit="hr", unit="mg/l")
+result = nca_single(tc)
+assert abs(result.to_quantities()["thalf"].magnitude - 1) < 1e-10
+for operation, extra in [(lambda: fit_timecourse(MonoExp(), tc), "fit"), (lambda: __import__("pkpdutils.plot"), "plot")]:
+    try:
+        operation()
+    except ImportError as exc:
+        assert f"pkpdutils[{extra}]" in str(exc), exc
+    else:
+        raise AssertionError(extra)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)

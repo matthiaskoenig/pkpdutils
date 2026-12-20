@@ -1,5 +1,7 @@
 # Statistics
 
+Common Student tests use the native kernel. For all methods on this page, install `python -m pip install "pkpdutils[stats]"`.
+
 Statistics on pharmacokinetic parameters: comparisons of two groups, geometric mean ratios, average bioequivalence, the classification of drug-drug interactions and the meta-analysis of published studies. Every function of `pkpdutils.stats` works on a `ParameterSample`, the values of one parameter over the individuals of a group or the summary statistics of the group, taken from an `NCAResult` or a `FitResult` with `sample` or typed in from a publication.
 
 ## Concepts

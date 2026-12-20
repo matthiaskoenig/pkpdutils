@@ -5,7 +5,7 @@ r"""Significance tests on parameter samples and the adjustment of p values.
 two samples, on the log scale by default, and reports the effect with its
 t interval and the standardized effect sizes (Cohen's d, Hedges' g; Hedges
 1981). Summary data (`mean`, `sd`, `n`) is compared with the Welch t test
-from the moments (`scipy.stats.ttest_ind_from_stats`), on the log scale with
+from the moments, on the log scale with
 the log-normal moments of `ParameterSample.log_moments`.
 
 `hodges_lehmann` is the distribution free companion of the rank tests: the
@@ -26,9 +26,9 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy import stats
-from scipy.stats import t as student_t
 
+from pkpdutils._optional import require_scipy
+from pkpdutils.stats._distributions import normal_isf, student_t_isf, student_t_sf
 from pkpdutils.stats.sample import (
     ParameterSample,
     Scale,
@@ -180,6 +180,14 @@ def _back(value: float, scale: Scale) -> float:
     return float(np.exp(value)) if scale is Scale.LOG else float(value)
 
 
+def _scipy_stats() -> Any:
+    """Load the rank and permutation tests only when requested."""
+    require_scipy()
+    from scipy import stats
+
+    return stats
+
+
 def _interval(
     center: float, se: float, df: float, ci_level: float, alternative: Alternative
 ) -> tuple[float, float]:
@@ -201,9 +209,9 @@ def _interval(
     """
     alpha = 1.0 - ci_level
     if alternative is Alternative.TWO_SIDED:
-        tq = float(student_t.isf(alpha / 2.0, df))
+        tq = float(student_t_isf(alpha / 2.0, df))
         return center - tq * se, center + tq * se
-    tq = float(student_t.isf(alpha, df))
+    tq = float(student_t_isf(alpha, df))
     if alternative is Alternative.LESS:
         return -np.inf, center + tq * se
     return center - tq * se, np.inf
@@ -221,10 +229,10 @@ def _p_from_t(statistic: float, df: float, alternative: Alternative) -> float:
         The p value.
     """
     if alternative is Alternative.TWO_SIDED:
-        return float(2.0 * student_t.sf(abs(statistic), df))
+        return float(2.0 * student_t_sf(abs(statistic), df))
     if alternative is Alternative.LESS:
-        return float(student_t.cdf(statistic, df))
-    return float(student_t.sf(statistic, df))
+        return float(student_t_sf(-statistic, df))
+    return float(student_t_sf(statistic, df))
 
 
 def _median_effect(values_a: np.ndarray, values_b: np.ndarray, scale: Scale) -> float:
@@ -443,19 +451,19 @@ def compare(
         ci = (_back(low, scale), _back(high, scale))
         effect = _back(center, scale)
     elif method is TestMethod.MANN_WHITNEY:
-        res = stats.mannwhitneyu(x, y, alternative=str(alternative))
+        res = _scipy_stats().mannwhitneyu(x, y, alternative=str(alternative))
         statistic, p_value, df = float(res.statistic), float(res.pvalue), nan
         effect = _median_effect(raw_a, raw_b, scale)
         ci = (nan, nan)
     elif method is TestMethod.WILCOXON:
         # two identical samples have no spread of the differences to divide by
         with np.errstate(invalid="ignore", divide="ignore"):
-            res = stats.wilcoxon(x, y, alternative=str(alternative))
+            res = _scipy_stats().wilcoxon(x, y, alternative=str(alternative))
         statistic, p_value, df = float(res.statistic), float(res.pvalue), nan
         effect = _median_effect(raw_a, raw_b, scale)
         ci = (nan, nan)
     else:
-        res = stats.permutation_test(
+        res = _scipy_stats().permutation_test(
             (x, y),
             _mean_difference,
             permutation_type="samples" if paired else "independent",
@@ -756,7 +764,7 @@ def _normal_order_statistic(mean: float, sd: float, alpha: float) -> int:
     Returns:
         The rank, never negative.
     """
-    quantile = mean + float(stats.norm.ppf(alpha)) * sd
+    quantile = mean - normal_isf(alpha) * sd
     return max(0, int(np.round(quantile)))
 
 
@@ -909,7 +917,7 @@ def hodges_lehmann(
             # every pair is identical: the rank test has nothing to rank
             statistic, p_value = 0.0, 1.0
         else:
-            statistic, p_value = _rank_test(stats.wilcoxon, x, y)
+            statistic, p_value = _rank_test(_scipy_stats().wilcoxon, x, y)
     else:
         x, y = a.finite_values, b.finite_values
         n_a, n_b = int(x.size), int(y.size)
@@ -944,7 +952,7 @@ def hodges_lehmann(
                 alpha,
             )
         )
-        statistic, p_value = _rank_test(stats.mannwhitneyu, x, y)
+        statistic, p_value = _rank_test(_scipy_stats().mannwhitneyu, x, y)
     effect = (
         estimates.median()
         if isinstance(estimates, _PairOrderStatistics)

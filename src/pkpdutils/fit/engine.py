@@ -51,10 +51,8 @@ from typing import Any
 
 import numpy as np
 import xarray as xr
-from scipy.optimize import least_squares
-from scipy.stats import qmc
-from scipy.stats import t as student_t
 
+from pkpdutils._optional import require_scipy
 from pkpdutils.fit.model import Model, parameter_unit_expression
 from pkpdutils.fit.options import FitFlag, FitOptions, ParameterScale, Weighting
 from pkpdutils.fit.result import FitResult
@@ -507,6 +505,8 @@ def _starts(
     """
     if options.n_starts == 1:
         return q0[None, :]
+    from scipy.stats import qmc
+
     unit = qmc.LatinHypercube(d=q0.size, seed=rng).random(options.n_starts - 1)
     # the box of a linear parameter near the largest double overflows; its
     # starts are then not finite, and `fit_row` skips them
@@ -663,6 +663,10 @@ def fit_row(
     Returns:
         The fit of the row.
     """
+    require_scipy("fit")
+    from scipy.optimize import least_squares
+    from scipy.stats import t as student_t
+
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     ok = np.isfinite(x) & np.isfinite(y)

@@ -26,6 +26,8 @@ If you have any questions or issues please [open an issue](https://github.com/ma
 
 ## Quickstart
 
+Install `python -m pip install "pkpdutils[plot]"` for this example. The analysis and summary table also work with the base package if you omit the plotting import and final plot call.
+
 A study of twelve subjects in three dose groups, from the event table it arrives in to the parameter table and the figure of the report. The table is [study.csv](docs/data/study.csv), which the first walk-through of the [Workflows](https://matthiaskoenig.github.io/pkpdutils/workflows/) builds:
 
 ```python
@@ -92,6 +94,8 @@ If you use `pkpdutils` please cite the archived software on [Zenodo](https://doi
 > König, M. (2026). *pkpdutils: pharmacokinetic and pharmacodynamic analysis of timecourses and parameters* (Version 2.0.2) \[Computer software\]. Zenodo. https://doi.org/10.5281/zenodo.24750846
 
 ## Installation
+
+The base install runs NCA without SciPy or sbmlsim-core. For curve fitting use `pkpdutils[fit]`, for advanced statistics use `pkpdutils[stats]` and for figures use `pkpdutils[plot]`. Install `pkpdutils[all]` to retain all features when upgrading from 2.0.
 
 `pkpdutils` requires python >= 3.14 and is available from [pypi](https://pypi.python.org/pypi/pkpdutils):
 

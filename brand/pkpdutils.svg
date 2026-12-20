@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="326" height="76" viewBox="0 0 326 76" role="img" aria-label="pkpdutils">
+  <rect x="1" y="1" width="74" height="74" rx="18" fill="#143553"/>
+  <path d="M12 59C20 52 19 18 30 18S42 47 64 54" stroke="#57d4cf" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <circle cx="30" cy="18" r="6" fill="#ffb452"/>
+  <text x="88" y="53" font-family="DejaVu Sans, sans-serif" font-size="44" font-weight="bold" fill="#148887">pkpdutils</text>
+</svg>

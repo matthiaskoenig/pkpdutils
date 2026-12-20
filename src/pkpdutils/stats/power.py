@@ -32,10 +32,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from scipy.integrate import quad
-from scipy.special import gammaln, ndtr
-from scipy.stats import norm
-from scipy.stats import t as student_t
+
+from pkpdutils._optional import require_scipy
+from pkpdutils.stats._distributions import normal_isf, student_t_isf
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +173,10 @@ def owens_q(nu: float, t: float, delta: float, a: float, b: float) -> float:
         raise ValueError(f"'a' must not be negative, got {a}")
     if b <= a:
         return 0.0
+    require_scipy()
+    from scipy.integrate import quad
+    from scipy.special import gammaln, ndtr
+
     constant = -gammaln(nu / 2.0) - (nu / 2.0 - 1.0) * np.log(2.0)
     root = np.sqrt(nu)
 
@@ -304,7 +307,7 @@ def power_tost(
         return float(limits[0] < gmr < limits[1])
     delta_low = (difference - float(np.log(limits[0]))) / se
     delta_high = (difference - float(np.log(limits[1]))) / se
-    t_value = float(student_t.ppf(1.0 - alpha, df))
+    t_value = float(student_t_isf(alpha, df))
     bound = (delta_low - delta_high) * float(np.sqrt(df)) / (2.0 * t_value)
     power = owens_q(df, -t_value, delta_high, 0.0, bound) - owens_q(
         df, t_value, delta_low, 0.0, bound
@@ -379,7 +382,7 @@ def sample_size_tost(
         abs(float(np.log(gmr)) - float(np.log(limits[0]))),
         abs(float(np.log(limits[1])) - float(np.log(gmr))),
     )
-    z = float(norm.ppf(1.0 - alpha)) + float(norm.ppf(target_power))
+    z = normal_isf(alpha) - normal_isf(target_power)
     guess = int(np.ceil(resolved.bk * float(np.log1p(cv**2)) * z**2 / distance**2))
     n = max(minimum, guess)
     n += (-n) % resolved.step if resolved.step == 2 else 0

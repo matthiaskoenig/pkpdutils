@@ -1,5 +1,7 @@
 # Plotting
 
+For native charts, install `python -m pip install "pkpdutils[plot]"`. Use `pkpdutils[all]` to fit and plot in one environment.
+
 The figures of `pkpdutils.plot` are charts of [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/chart/) (`sbmlsim_core.chart.Chart`), drawn by its renderer, without matplotlib. Every function returns the `Chart` it drew, so a script saves it by the suffix of its path (`chart.save("name.svg")`, SVG by default, PNG with `dpi=` and the JSON of its spec) and a notebook displays it. Colors and markers come from a `PlotStyle`.
 
 Every signature has the same shape, `f(data, *, <options>, chart=None, row=0, column=0, style=DEFAULT_STYLE)`: the data first and positionally, every option as a keyword, and the chart and `style` last. Without `chart` a function draws a chart of its own; with one it draws its panels into the cells of the grid of that chart from `(row, column)` on, so that several figures share one chart (`new_chart(width, height, rows=..., columns=...)`, the size in inches and the fonts of the package). A figure of several panels takes as many cells (`plot_nca` two along the row and a third for the parameter table, `plot_fit` two down the column, `plot_nca_grid` one per sample), and a logarithmic axis is `log_x` or `log_y`, with plain tick labels (`10`, `100`) rather than powers of ten; an axis without a positive value stays linear and says so in a debug log. `draw_nca_panel` draws a single NCA panel into a cell and returns the `ChartPlot`, for a figure the caller lays out itself.

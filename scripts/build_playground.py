@@ -69,7 +69,7 @@ def _download(path: Path, url: str, digest: str) -> None:
     path.write_bytes(data)
 
 
-def pyodide_wheels(directory: Path) -> list[str]:
+def pyodide_wheels(directory: Path) -> tuple[list[str], list[str]]:
     """Collect the scientific stack from the verified distribution lock."""
     packages = json.loads((directory / "pyodide-lock.json").read_text())["packages"]
     names = {}
@@ -86,9 +86,11 @@ def pyodide_wheels(directory: Path) -> list[str]:
         for child in entry["depends"]:
             add(child)
 
-    for name in ("numpy", "scipy", "pandas", "xarray", "pydantic"):
+    for name in ("numpy", "pandas", "xarray", "pydantic"):
         add(name)
-    return list(names.values())
+    base = list(names.values())
+    add("scipy")
+    return base, [wheel for wheel in names.values() if wheel not in base]
 
 
 def project_wheels(directory: Path) -> list[str]:
@@ -155,11 +157,13 @@ def build(directory: Path) -> None:
             ROOT / f"scripts/playground_{module}.py", directory / f"{name}.py"
         )
     (directory / "examples.json").write_text(json.dumps(examples()), encoding="utf-8")
+    base, scipy = pyodide_wheels(directory)
     manifest = {
         "pyodide": PYODIDE,
         "core": CORE,
         "version": __version__,
-        "wheels": pyodide_wheels(directory) + project_wheels(directory),
+        "wheels": base + project_wheels(directory),
+        "scipy": scipy,
         "commit": os.getenv("GITHUB_SHA"),
     }
     (directory / "runtime.json").write_text(json.dumps(manifest), encoding="utf-8")

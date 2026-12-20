@@ -6,6 +6,10 @@ const browser = await chromium.launch({channel: "chrome"});
 try {
   const page = await browser.newPage();
   const errors = [];
+  const scipy = [];
+  page.on("request", request => {
+    if (request.url().includes("/scipy-")) scipy.push(request.url());
+  });
   page.on("pageerror", error => errors.push(error.message));
   const pad = page.locator("python-scratchpad").first();
   const select = pad.locator("select");
@@ -24,6 +28,7 @@ try {
   }
   await page.goto(process.argv[2], {waitUntil: "domcontentloaded"});
   await result();
+  assert.equal(scipy.length, 0, "NCA should not download SciPy");
   const original = await code.innerText();
   const examples = await select.locator("option").allTextContents();
   assert.ok(examples.length >= 2);
@@ -77,6 +82,7 @@ try {
   await code.press("Control+Enter");
   await result();
   assert.match(await pad.locator("[data-panel=messages]").innerText(), /manual/);
+  assert.equal(scipy.length, 1, "The fit examples should share a single SciPy download");
   assert.deepEqual(errors, []);
   console.log("Verified live edits, interactive plots, full screen, tracebacks and manual runs.");
 } finally {
