@@ -55,7 +55,7 @@ dependencies = [
 [project.optional-dependencies]
 fit = ["scipy>=1.18.1"]
 stats = ["scipy>=1.18.1"]
-plot = ["sbmlsim-core>=0.99.0"]
+plot = ["sbmlsim-core>=0.100.0"]
 all = ["pkpdutils[fit,plot,stats]"]
 dev = [
     "pkpdutils[all]",
