@@ -214,11 +214,9 @@ one of the host rather than adopted.
 class KernelInput:
     """A batch and its options laid out once as the dicts of the abi.
 
-    `unsupported_reason` and `run_kernel` both need `batch_dict` and
-    `options_dict`, and the conversion copies the whole batch, so `nca` builds
-    one `KernelInput` and hands it to both rather than converting twice. The
-    dicts are built on first use, so an analysis the host answers itself
-    (`FORCED_REASON`, `EMPTY_REASON`, `MIXED_LABELS_REASON`) converts nothing.
+    Build the dictionaries lazily so host-only refusals convert nothing.
+    Ordinary analyses need only `run_kernel`. An explicit support query for
+    a refusal or the differential gate shares the same dictionaries.
     """
 
     def __init__(self, timecourses: Timecourses, options: NCAOptions) -> None:
@@ -316,6 +314,31 @@ def _routes_differ_in_dosing(timecourses: Timecourses, options: NCAOptions) -> b
     return len(has) > 1
 
 
+def _host_reason(timecourses: Timecourses, options: NCAOptions) -> str | None:
+    """Check only conditions the native analysis cannot see."""
+    if _force_python:
+        return FORCED_REASON
+    if timecourses.n_samples == 0:
+        return EMPTY_REASON
+    if (
+        _names_a_sample(options.terminal.windows)
+        and mixed_label_dim(timecourses) is not None
+    ):
+        return MIXED_LABELS_REASON
+    if _routes_differ_in_dosing(timecourses, options):
+        return MIXED_ROUTE_DOSING_REASON
+    return None
+
+
+def dispatch_reason(prepared: KernelInput, *, comparing: bool) -> str | None:
+    """Check host constraints and run a separate native predicate only for comparison."""
+    if comparing:
+        return unsupported_reason(
+            prepared.timecourses, prepared.options, prepared=prepared
+        )
+    return _host_reason(prepared.timecourses, prepared.options)
+
+
 def unsupported_reason(
     timecourses: Timecourses,
     options: NCAOptions,
@@ -362,17 +385,9 @@ def unsupported_reason(
             `timecourses` and `options`, whichever path answers.
     """
     prepared = _check_prepared(timecourses, options, prepared)
-    if _force_python:
-        return FORCED_REASON
-    if timecourses.n_samples == 0:
-        return EMPTY_REASON
-    if (
-        _names_a_sample(options.terminal.windows)
-        and mixed_label_dim(timecourses) is not None
-    ):
-        return MIXED_LABELS_REASON
-    if _routes_differ_in_dosing(timecourses, options):
-        return MIXED_ROUTE_DOSING_REASON
+    reason = _host_reason(timecourses, options)
+    if reason is not None:
+        return reason
     is_supported = pkpdutils_core.is_supported  # ty: ignore[missing-attribute]
     batch, kernel_options = prepared.dicts
     reason: str | None = is_supported(batch, kernel_options)
@@ -957,7 +972,7 @@ def _as_computed(values: dict[str, np.ndarray], timecourses: Timecourses) -> Non
                 raise RuntimeError(
                     f"the counted variable '{name}' carries the unit factor {factor}"
                 )
-            values[name] = column.astype(np.int64)
+            values[name] = column.astype(np.int64, copy=False)
             continue
         if factor != 1.0:
             values[name] = column / factor

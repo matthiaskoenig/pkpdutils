@@ -698,3 +698,50 @@ def test_automatic_fit_workers_for_medium_batches(
     monkeypatch.setattr(engine, "_fit_block", lambda *args: [])
     fit_rows(MonoExp(), x, y, None, FitOptions())
     assert plans == [4, 6]
+
+
+def test_complete_fits_share_critical_value_and_missing_weights_adjust_df(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[int] = []
+    original = engine._critical_value
+
+    def critical(level: float, df: int) -> float:
+        seen.append(df)
+        return original(level, df)
+
+    monkeypatch.setattr(engine, "_critical_value", critical)
+    x = np.tile(T, (4, 1))
+    y = 10 * np.exp(-0.3 * x)
+    sd = np.ones_like(y)
+    sd[-1, 0] = 0
+    rows = fit_rows(
+        MonoExp(), x, y, sd, FitOptions(weighting=Weighting.INV_SD, n_workers=1)
+    )
+    assert seen == [T.size - 2, T.size - 3]
+    assert rows[-1].n_points == T.size - 1
+    for df in seen:
+        assert original(0.95, df) == pytest.approx(student_t.ppf(0.975, df), rel=1e-14)
+
+
+@pytest.mark.parametrize("scale", list(ParameterScale))
+@pytest.mark.parametrize("fixed", [{}, {"a": 10.0}, {"k": 0.3}])
+def test_monoexp_uncertainty_matches_numerical_gradients(
+    scale: ParameterScale, fixed: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, y = noisy_monoexp(np.random.default_rng(42))
+    options = FitOptions(parameter_scale=scale, fixed=fixed)
+
+    def row() -> engine.RowFit:
+        return fit_row(MonoExp(), T, y, None, options, np.random.default_rng(3))
+
+    exact = row()
+    monkeypatch.setattr(
+        MonoExp, "derived_gradients", staticmethod(lambda p, dpdq: None)
+    )
+    numerical = row()
+    for name in ("auc", "thalf"):
+        assert exact.derived_se[name] == pytest.approx(
+            numerical.derived_se[name], rel=1e-7
+        )
+    assert exact.flags == numerical.flags

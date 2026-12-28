@@ -212,6 +212,16 @@ def _as_float_array(name: str, values: Any) -> np.ndarray:
     return array
 
 
+def _ordered_grid(time: np.ndarray) -> bool:
+    """Strict increase and finite endpoints imply every point is finite."""
+    return (
+        time.size >= 2
+        and math.isfinite(time[0])
+        and math.isfinite(time[-1])
+        and bool((time[1:] > time[:-1]).all())
+    )
+
+
 def _time_order(times: np.ndarray, duplicate_error: str) -> np.ndarray | None:
     """Return a permutation only for unsorted finite times. Reject ties."""
     if times.size < 2 or (times[1:] > times[:-1]).all():
@@ -662,7 +672,7 @@ class Timecourse(BaseModel):
         dosing: Dosing | None = None,
         **data: Any,
     ) -> None:
-        """Construct a timecourse, `dose` and `dosing` handled by `_dose_to_dosing`.
+        """Construct a timecourse, `dose` and `dosing` handled by `_normalize`.
 
         `dose` is not a field of the model (kept only for backwards
         compatibility with `Dose(...)`); declaring it here, rather than
@@ -697,6 +707,12 @@ class Timecourse(BaseModel):
         if not isinstance(data, dict):
             return data
         data = dict(data)
+        # Reject conflicting dose arguments before checking the grid.
+        dose = data.pop("dose", None)
+        if dose is not None:
+            if data.get("dosing") is not None:
+                raise ValueError("Give 'dose' or 'dosing', not both")
+            data["dosing"] = dose
 
         time = _as_float_array("time", data.get("time"))
         value = _as_float_array("value", data.get("value"))
@@ -706,11 +722,13 @@ class Timecourse(BaseModel):
             raise ValueError(
                 f"'value' has length {value.size}, 'time' has length {time.size}"
             )
-        if not np.isfinite(time).all():
-            if np.isnan(time).any():
-                raise ValueError("'time' contains NaN")
-            raise ValueError("'time' must be finite")
-        order = _time_order(time, "'time' contains duplicate values")
+        order = None
+        if not _ordered_grid(time):
+            if not np.isfinite(time).all():
+                if np.isnan(time).any():
+                    raise ValueError("'time' contains NaN")
+                raise ValueError("'time' must be finite")
+            order = _time_order(time, "'time' contains duplicate values")
 
         arrays: dict[str, np.ndarray | None] = {}
         for key in ("sd", "se"):
@@ -759,37 +777,6 @@ class Timecourse(BaseModel):
                 n = n[order]
 
         data.update({"time": time, "value": value, "n": n, **arrays})
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def _dose_to_dosing(cls, data: Any) -> Any:
-        """Move a `dose` keyword into `dosing`, converting a `Dose` to a `Dosing`.
-
-        Declared after `_normalize` so that it runs first (pydantic runs
-        several `mode="before"` validators in reverse declaration order): the
-        "not both" check below must fire before `_normalize` rejects the
-        arrays for an unrelated reason.
-
-        Args:
-            data: the raw input to the model.
-
-        Returns:
-            `data` unchanged if it is not a `dict` or has no `dose` key,
-            otherwise `data` with `dose` removed and `dosing` set.
-
-        Raises:
-            ValueError: if both `dose` and `dosing` are given.
-        """
-        if not isinstance(data, dict) or "dose" not in data:
-            return data
-        data = dict(data)
-        dose = data.pop("dose")
-        if dose is None:
-            return data
-        if data.get("dosing") is not None:
-            raise ValueError("Give 'dose' or 'dosing', not both")
-        data["dosing"] = dose
         return data
 
     @field_validator("dosing", mode="wrap")
@@ -3244,7 +3231,7 @@ class Timecourses:
             dose_unit=self.dose_unit,
             times=times,
             shared_grid=shared,
-            ordered_grid=shared and bool((times[1:] > times[:-1]).all()),
+            ordered_grid=shared and _ordered_grid(times),
             values=values,
             sd=sd,
             se=se,
@@ -3309,10 +3296,17 @@ class Timecourses:
             The timecourse.
         """
         time = arrays.times if arrays.shared_grid else arrays.times[index]
-        mask = ~np.isnan(time)
+        # Boolean indexing already makes an owned copy for a ragged row.
+        # A complete shared grid needs only a direct copy for each field.
+        mask = None if arrays.ordered_grid else ~np.isnan(time)
+        values = arrays.values[index]
         data: dict[str, Any] = {
-            "time": np.asarray(time[mask], dtype=np.float64),
-            "value": np.asarray(arrays.values[index][mask], dtype=np.float64),
+            "time": time.copy()
+            if mask is None
+            else np.asarray(time[mask], dtype=np.float64),
+            "value": np.array(values, dtype=np.float64, copy=True)
+            if mask is None
+            else np.asarray(values[mask], dtype=np.float64),
             "time_unit": arrays.time_unit,
             "unit": arrays.unit,
             "substance": (
@@ -3326,31 +3320,36 @@ class Timecourses:
         for name in ("sd", "se"):
             array = getattr(arrays, name)
             if array is not None:
-                data[name] = np.asarray(array[index][mask], dtype=np.float64)
+                data[name] = (
+                    np.array(array[index], dtype=np.float64, copy=True)
+                    if mask is None
+                    else np.asarray(array[index][mask], dtype=np.float64)
+                )
         if arrays.n is not None:
             row = arrays.n[index]
             # one count per time point (the group curve of `mean`) travels
             # into the curve as it is, one count per sample as the number
-            data["n"] = (
-                np.asarray(row[mask], dtype=np.float64)
-                if np.ndim(row) > 0
-                else float(row)
-            )
+            if np.ndim(row) == 0:
+                data["n"] = float(row)
+            else:
+                data["n"] = (
+                    np.array(row, dtype=np.float64, copy=True)
+                    if mask is None
+                    else np.asarray(row[mask], dtype=np.float64)
+                )
         if arrays.lloq is not None:
             limit = float(arrays.lloq[index])
             if np.isfinite(limit):
                 data["lloq"] = limit
+        checked = dosing is not None
         if dosing is None:
             dosing = self._dosing_at(arrays, index)
         if dosing is not None:
             data["dosing"] = dosing
         curve = data["time"]
-        if (
-            arrays.complete
-            and curve.size >= 2
-            and (arrays.ordered_grid or bool((curve[1:] > curve[:-1]).all()))
-        ):
-            self._check_units_once(arrays)
+        if arrays.complete and (arrays.ordered_grid or _ordered_grid(curve)):
+            if not checked:
+                self._check_units_once(arrays)
             return Timecourse.model_construct(**data)
         return Timecourse(**data)
 
@@ -4048,6 +4047,7 @@ class Timecourses:
         ):
             return
         assert arrays.dose_unit is not None
+        checked = False
         block = 1024
         for start in range(0, amounts.size, block):
             part = slice(start, start + block)
@@ -4067,7 +4067,9 @@ class Timecourses:
                     yield None
                     continue
                 route = arrays.route if routes is None else Route(routes[i])
-                self._check_units_once(arrays)
+                if not checked:
+                    self._check_units_once(arrays)
+                    checked = True
                 yield Dosing.model_construct(
                     amounts=a[i : i + 1].copy(),
                     times=t[i : i + 1].copy(),

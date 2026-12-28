@@ -2161,3 +2161,34 @@ def test_delta_workers_count_points_and_limit_workers_to_curves(
             curves, NCAOptions(uncertainty=UncertaintyMethod.DELTA, n_workers=workers)
         )
     assert plans == [1, 8, 4, 1]
+
+
+def test_dispatch_runs_one_native_analysis_and_transfers_fresh_columns(
+    monkeypatch: pytest.MonkeyPatch, engine_cross_check: Any
+) -> None:
+    # The fixture checks is_supported independently on every call.
+    # Record only the production calls, then verify the explicit public query.
+    calls = []
+
+    def support(*args: Any) -> str | None:
+        calls.append("support")
+        return is_supported(*args)
+
+    real = pkpdutils_core.analyze_batch  # ty: ignore[missing-attribute]
+    output = []
+
+    def analyze(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append("analysis")
+        result = real(*args, **kwargs)
+        output.append(result["parameters"]["cmax"])
+        return result
+
+    monkeypatch.setattr(pkpdutils_core, "is_supported", support)
+    monkeypatch.setattr(pkpdutils_core, "analyze_batch", analyze)
+    curves = batch()
+    result = nca(curves)
+    assert calls == ["support", "analysis"]
+    assert np.shares_memory(result.ds["cmax"].values, output[0])
+    assert not np.shares_memory(result.ds["cmax"].values, curves.values)
+    assert engine.unsupported_reason(curves, NCAOptions()) is None
+    assert calls[-1] == "support"

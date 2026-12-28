@@ -1588,14 +1588,11 @@ def run_analysis_rows(
 def nca(timecourses: Timecourses, *, options: NCAOptions | None = None) -> NCAResult:
     """Non-compartmental analysis of a batch of timecourses.
 
-    The analysis runs in the rust kernel of `pkpdutils.nca.engine` where that
-    build carries it and in the python core of this module otherwise. The
-    decision is taken once per batch (`pkpdutils.nca.engine.unsupported_reason`
-    names what the kernel does not carry: an effect
-    curve, the acceptance criteria, the named partial areas, the propagation of
-    an uncertainty and the unit conversion of a result), the two engines
-    compute the same numbers and the result is assembled from the same mapping
-    either way, so a caller sees no difference but the time it takes.
+    The host checks constraints on Python objects first. The Rust kernel
+    checks support and runs eligible batches in the same call. Unsupported
+    analyses run in the Python core. Both engines use the same result
+    assembly. `pkpdutils.nca.engine.unsupported_reason` can query support
+    separately without running the analysis.
 
     The rows of the python core are analysed in chunks of at most
     `options.chunk_rows` rows, in the calling thread or, for a large batch or
@@ -1739,24 +1736,26 @@ def nca(timecourses: Timecourses, *, options: NCAOptions | None = None) -> NCARe
     # mapping either way
     values: dict[str, np.ndarray] | None = None
     prepared = engine.KernelInput(timecourses, options)
-    reason = engine.unsupported_reason(timecourses, options, prepared=prepared)
+    # analyze_batch checks support itself. A separate native preflight
+    # copies every input array twice. Keep it for the differential gate.
+    comparing = engine.comparing()
+    reason = engine.dispatch_reason(prepared, comparing=comparing)
     if reason is None:
-        # the differential gate, armed by the environment and a no-op
-        # otherwise: an ordinary analysis pays one lookup of the environment
-        # and the kernel's units are collected only for the comparison
-        comparing = engine.comparing()
         units_kernel: dict[str, str] | None = {} if comparing else None
         try:
             values = engine.run_kernel(
                 timecourses, options, units=units_kernel, prepared=prepared
             )
         except engine.UnsupportedError as refusal:
-            # the predicate let a batch through which the kernel does not
-            # carry, which is a defect of the predicate and not of the
-            # analysis: the batch takes the python path and the mismatch is
-            # reported rather than raised
-            reason = str(refusal)
-            logger.warning(FALLBACK_WARNING, reason)
+            # Expected unsupported requests use Python silently. Only warn
+            # when the predicate would have allowed the refused request.
+            if not comparing:
+                reason = engine.unsupported_reason(
+                    timecourses, options, prepared=prepared
+                )
+            if reason is None:
+                reason = str(refusal)
+                logger.warning(FALLBACK_WARNING, reason)
         else:
             if comparing:
                 engine.compare_with_python(
@@ -1770,6 +1769,10 @@ def nca(timecourses: Timecourses, *, options: NCAOptions | None = None) -> NCARe
                 # gate and compared nothing can say so (`engine.comparisons`,
                 # the sentinel of `tests/conftest.py`)
                 engine.note_comparison()
+    # The binding transfers fresh buffers to NumPy. Only these columns
+    # can be moved into the result. Python rows and host metadata may
+    # reference inputs or share storage with another column.
+    kernel_columns = frozenset(values) if values is not None else frozenset()
     if values is None:
         logger.debug("NCA: the python core runs the batch (%s)", reason)
         values = python_rows()
@@ -1830,7 +1833,14 @@ def nca(timecourses: Timecourses, *, options: NCAOptions | None = None) -> NCARe
         dose_amount, dose_time, dose_duration, options, n_rows=n_rows
     )
     log_zero_doses(dose)
-    result = _to_result(values, timecourses, shape, dose=dose, units=units)
+    result = _to_result(
+        values,
+        timecourses,
+        shape,
+        dose=dose,
+        units=units,
+        kernel_columns=kernel_columns,
+    )
     result.ds.attrs["nca_options"] = serialize_nca_options(options)
     if options.partial_aucs:
         # the intervals travel with the result, so that a figure can shade a
@@ -1957,6 +1967,7 @@ def _to_result(
     *,
     dose: np.ndarray | None = None,
     units: Mapping[str, str] | None = None,
+    kernel_columns: frozenset[str] = frozenset(),
 ) -> NCAResult:
     """Build the result dataset over the sample dimensions of the batch.
 
@@ -1970,6 +1981,7 @@ def _to_result(
         shape: the sample shape the arrays are reshaped to
 
     Keyword Args:
+        kernel_columns: fresh kernel output buffers available for transfer
         dose: the dose amount of every row `(N,)`, which travels into the
             result as the coordinate `dose_amount` so that a parameter can be
             normalized by it afterwards (`NCAResult.dose_normalized`); `None`
@@ -2012,6 +2024,7 @@ def _to_result(
             time_unit=timecourses.time_unit,
             dose_unit=timecourses.dose_unit,
         )
+        transfer = name in kernel_columns and array.flags.writeable
         if name in BOOLEAN_VARIABLES or name in TEXT_VARIABLES:
             data_vars[name] = (
                 timecourses.sample_dims,
@@ -2027,19 +2040,27 @@ def _to_result(
                 n_intervals = width
             data_vars[name] = (
                 (*timecourses.sample_dims, extra),
-                (array * factor).reshape((*shape, width)),
+                (
+                    array
+                    if transfer and factor == 1.0 and array.dtype == np.float64
+                    else array * factor
+                ).reshape((*shape, width)),
                 {"units": unit},
             )
         elif name in INTEGER_VARIABLES:
             data_vars[name] = (
                 timecourses.sample_dims,
-                array.reshape(shape).astype(np.int64),
+                array.reshape(shape).astype(np.int64, copy=not transfer),
                 {"units": unit},
             )
         else:
             data_vars[name] = (
                 timecourses.sample_dims,
-                (array * factor).reshape(shape),
+                (
+                    array
+                    if transfer and factor == 1.0 and array.dtype == np.float64
+                    else array * factor
+                ).reshape(shape),
                 {"units": unit},
             )
     # the names of the batch against the variables and the extra dimensions of
