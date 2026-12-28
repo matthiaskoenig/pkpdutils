@@ -234,3 +234,14 @@ def test_t_last_is_nan_without_a_fit() -> None:
     tp, cp, n_valid = pack_valid(t, c)
     fit = terminal_fit(tp, cp, n_valid, np.array([1]), TerminalPhase())
     assert np.isnan(fit.t_last[0])
+
+
+def test_slow_terminal_tail_retains_its_residual_after_a_large_drop() -> None:
+    time = np.linspace(0, 24, 4001)
+    curve = 1e-5 * np.exp(-1.5 * time) + 1e-8 * np.exp(-1e-5 * time)
+    y = np.log(np.array([1.0, 1e3, 1e6])[:, None] * curve)
+    x = np.broadcast_to(time, y.shape)
+    stats = window_statistics(x, y, np.ones_like(y, dtype=bool))
+    for n in (2257, 1000, 50):
+        expected = np.corrcoef(time[-n:], y[0, -n:])[0, 1] ** 2
+        np.testing.assert_allclose(stats["r2"][:, -n], expected, atol=1e-10, rtol=0)

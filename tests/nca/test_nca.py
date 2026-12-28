@@ -740,3 +740,19 @@ def test_a_batch_of_no_samples_with_a_dose() -> None:
     assert result.ds.sizes["subject"] == 0
     for name in ("auc_last", "cmax", "cl", "vz", "flags"):
         assert result.ds[name].to_numpy().shape == (0,), name
+
+
+def test_terminal_window_is_independent_of_concentration_unit() -> None:
+    t = np.linspace(0, 1200, 3001)
+    c = 1e-5 * (np.exp(-0.001 * t) - np.exp(-0.05 * t)) + 2e-6 * np.exp(-0.0021 * t)
+    for factor, unit in [(1.0, "mM"), (1e3, "µM"), (1e6, "nmol/l")]:
+        result = nca_single(
+            Timecourse(
+                time=t, value=c * factor, time_unit="min", unit=unit, substance="x"
+            )
+        )
+        assert int(result.ds.lambda_z_n_points) == 2304
+        assert float(result.ds.lambda_z) == pytest.approx(
+            0.00109136883564263, rel=1e-11
+        )
+        assert float(result.ds.lambda_z_r2_adj) <= 1.0
