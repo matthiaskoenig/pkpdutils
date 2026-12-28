@@ -2094,3 +2094,19 @@ def test_the_python_core_interpolates_outside_its_points_without_a_warning() -> 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         python_result(mixed_dose_batch(last=8.0))
+
+
+def test_kernel_receives_an_explicit_worker_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plans = []
+
+    def analyze(*args: Any, n_workers: int | None) -> dict[str, Any]:
+        plans.append(n_workers)
+        return {}
+
+    monkeypatch.setattr(pkpdutils_core, "analyze_batch", analyze)
+    curves = batch()
+    engine.kernel_result(curves, NCAOptions())
+    engine.kernel_result(curves, NCAOptions(n_workers=3))
+    assert plans == [1, 3]

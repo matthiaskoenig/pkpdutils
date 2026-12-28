@@ -548,14 +548,11 @@ class NCAOptions(BaseModel):
             every named parameter; an empty mapping leaves the derived units as
             they are
         effect_threshold: threshold of `time_above` for effect timecourses, `None` for none
-        n_workers: workers of the analysis. `None` is automatic: the calling
-            thread up to `pkpdutils.parallel.NCA_WORKER_THRESHOLD` rows and
-            one worker per usable core, at most 8, above it; `1` is always
-            serial and `n > 1` uses that many workers. The core is vectorized
-            numpy and releases the GIL, so its workers are threads of the
-            calling process (`pkpdutils.parallel`) and no
-            `if __name__ == "__main__":` guard is needed; the fit
-            (`FitOptions.n_workers`) uses processes and does need one
+        n_workers: number of threads for Python or row shards for Rust.
+            With `None`, multiprocessing children run serially. The main
+            process runs serially below 20 000 rows and uses up to 8 workers
+            from that threshold. An explicit count takes precedence. Pass
+            `1` inside other process pools to avoid nested parallelism.
         chunk_rows: most rows of a chunk of the vectorized core, which bounds
             its memory: a run holds the temporaries of as many chunks as run
             at once, `min(n_workers, n_chunks) * chunk_rows` rows. The chunks

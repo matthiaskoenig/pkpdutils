@@ -213,3 +213,11 @@ def test_split_rows_never_more_chunks_than_rows() -> None:
         slice(1, 2),
         slice(2, 3),
     ]
+
+
+def test_automatic_workers_in_a_child() -> None:
+    with ProcessPoolExecutor(
+        1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        assert pool.submit(resolve_workers, None, 100_000).result() == 1
+        assert pool.submit(resolve_workers, 3, 100_000).result() == 3
