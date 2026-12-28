@@ -74,27 +74,11 @@ rounding of the sums themselves and its sign is arbitrary: clamping it at zero
 reports either 0 or the square root of that noise, and which one depends on the
 platform and on whether the python core or the rust kernel computed it.
 
-The floor is taken against the **uncentred** `syy` and not against `syy_c`,
-because every window of a row shares one origin, the row's first sample, so
-`window_statistics` can evaluate them all from one set of suffix sums. For a
-short window late in the curve that makes `syy` and `sy * sy / n` both large,
-of the order of the whole drop of the curve, while their difference `syy_c` is
-small - the cancellation, and therefore the noise, is set by the uncentred sums
-and not by the centred one. A floor written against `syy_c` leaves the three
-and four point windows of a noise free curve reporting a standard error of up
-to 4e-08, which is what measurement showed.
-
-The multiple is 16 rather than tighter or looser from measurement over 120 000
-windows of 20 000 curves. The ratio `|ss_res| / (n * eps * syy)` reaches 1.20
-for a noise free curve, at three points and falling with the window, while a
-curve with 1 % noise stays above 1.9e+05 from four points up. The two regimes
-therefore overlap only at three points, where a window has one degree of
-freedom and three noisy samples can fall nearly collinear by chance: at this
-floor that zeroes 2 windows in 120 000 of a noisy batch, whose residual really
-is at the rounding floor, and leaves no exact fit reporting a standard error.
-A multiple of 4 would do the same with a margin of only 3x over the worst
-exact fit measured, so 16 buys robustness to another time grid for the same
-cost.
+The rounding error scales with the operands of the subtraction. If cancellation
+would cost more than half the significant digits of a variance, shift both
+axes to the last valid point shared by every nonempty suffix. This keeps
+the floor local to the fitted window even after a large initial drop. The
+multiplier must match the Rust kernel.
 """
 
 
@@ -118,12 +102,25 @@ def window_statistics(
         `se_slope`; column `s` describes the window `s..end`. Windows with
         fewer than 3 points are `NaN`.
     """
-    # Translate before forming raw moments to avoid cancellation for large
-    # time offsets and almost constant logarithmic concentrations.
+    first = np.argmax(valid, axis=1) if x.shape[1] else np.zeros(x.shape[0], dtype=int)
+    stats, unstable = _window_statistics(x, y, valid, first)
+    if np.any(unstable):
+        # The last valid point belongs to every suffix. Recompute only the
+        # affected rows to preserve established fits on well-conditioned data.
+        last = valid.shape[1] - 1 - np.argmax(valid[unstable, ::-1], axis=1)
+        stable, _ = _window_statistics(x[unstable], y[unstable], valid[unstable], last)
+        for key, values in stats.items():
+            values[unstable] = stable[key]
+    return stats
+
+
+def _window_statistics(
+    x: np.ndarray, y: np.ndarray, valid: np.ndarray, origin: np.ndarray
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Compute suffix regressions and flag rows that lose precision."""
     if x.shape[1]:
-        first = np.argmax(valid, axis=1)
-        x_origin = np.take_along_axis(x, first[:, None], axis=1)
-        y_origin = np.take_along_axis(y, first[:, None], axis=1)
+        x_origin = np.take_along_axis(x, origin[:, None], axis=1)
+        y_origin = np.take_along_axis(y, origin[:, None], axis=1)
     else:
         x_origin = y_origin = np.zeros((x.shape[0], 1))
     x0 = np.where(valid, x - x_origin, 0.0)
@@ -151,6 +148,10 @@ def window_statistics(
         r2 = np.clip(1.0 - ss_res / syy_c, 0.0, 1.0)
         r2_adj = 1.0 - (1.0 - r2) * (n - 1.0) / (n - 2.0)
         se_slope = np.sqrt(ss_res / (n - 2.0) / sxx_c)
+    limit = RESIDUAL_FLOOR * n / np.sqrt(np.finfo(np.float64).eps)
+    unstable = np.any(
+        (n >= 3) & ((sxx_c < limit * sxx) | (syy_c < limit * syy)), axis=1
+    )
     enough = (n >= 3) & (sxx_c > 0) & (syy_c > 0)
     nan = np.nan
     return {
@@ -160,7 +161,7 @@ def window_statistics(
         "r2": np.where(enough, r2, nan),
         "r2_adj": np.where(enough, r2_adj, nan),
         "se_slope": np.where(enough, se_slope, nan),
-    }
+    }, unstable
 
 
 def terminal_fit(

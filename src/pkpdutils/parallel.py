@@ -296,7 +296,8 @@ def resolve_workers(
     flattens there). The cores are counted with `os.process_cpu_count`, which
     honours the CPU affinity of the process, a cgroup quota and
     `PYTHON_CPU_COUNT`, so a process pinned to two cores of a cluster node
-    uses two workers. An explicit `n_workers` is taken as given, `1` being the
+    uses two workers. A multiprocessing child stays serial by default, even
+    above the threshold. An explicit `n_workers` is taken as given, `1` being the
     serial run.
 
     Args:
@@ -312,7 +313,7 @@ def resolve_workers(
     """
     if n_workers is not None:
         return max(1, int(n_workers))
-    if n_rows < threshold:
+    if n_rows < threshold or multiprocessing.parent_process() is not None:
         return 1
     return max(1, min(os.process_cpu_count() or 1, max_workers))
 

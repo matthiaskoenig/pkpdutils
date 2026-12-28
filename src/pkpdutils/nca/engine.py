@@ -129,6 +129,7 @@ from pkpdutils.nca.options import (
     encode_window_key,
 )
 from pkpdutils.nca.result import parameter_unit
+from pkpdutils.parallel import resolve_workers
 from pkpdutils.result import base_name, sample_coordinates
 from pkpdutils.timecourse import Route, Timecourses
 
@@ -880,7 +881,7 @@ def kernel_result(
         analyze(
             batch,
             kernel_options,
-            n_workers=options.n_workers,
+            n_workers=resolve_workers(options.n_workers, timecourses.n_samples),
         )
     )
 

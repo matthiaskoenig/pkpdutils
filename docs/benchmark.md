@@ -35,7 +35,16 @@ The largest ratio of this run is 25.27x, at 10 000 curves x 200 points, and the 
 
 Dispatch and dataset construction impose a fixed per-call cost, while array conversion, output copies and numerical work also scale with batch size. Batching profiles amortizes the fixed part. Shape matters too: equal point counts do not imply equal timings, since every profile produces its own output parameters and terminal-window search. The generated sentences report the measured range rather than assuming a crossover or a monotone speedup.
 
-Both columns use automatic workers. Python switches to a shared thread pool at `NCA_WORKER_THRESHOLD` (20 000 profiles); Rust uses its own shard policy. This is the speedup of the installed defaults, including their worker policies, not an equal-thread comparison of languages. Use `--n-workers 1` for a controlled serial comparison, or an explicit count for scaling studies. Profile counts and sampling density should both inform future worker-threshold tuning.
+With automatic workers, `nca()` now uses one worker below 20 000 profiles
+and up to eight usable CPUs from that threshold. Rust receives the count as
+a shard count, not a limit on the size of the shared Rayon pool. A
+`multiprocessing` child defaults to one worker regardless of batch size.
+Pass `NCAOptions(n_workers=1)` inside an external process pool, especially if
+its workers are invisible to `multiprocessing.parent_process()`. Thread pools
+share the process and do not trigger this check. Explicit counts override
+automatic selection.
+
+In the measurements above, both columns used automatic workers. Python switched to a shared thread pool at 20 000 profiles. Rust used its own shard policy. This is the speedup of the installed defaults, including their worker policies, not an equal-thread comparison of languages. Use `--n-workers 1` for a controlled serial comparison, or an explicit count for scaling studies. Profile counts and sampling density should both inform future worker-threshold tuning.
 
 ### Serial control
 

@@ -2,6 +2,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import sbmlsim_core
 from sbmlsim_core.chart import Chart
 
 from pkpdutils import Dose, Dosing, Route, Timecourse, Timecourses
@@ -864,3 +865,48 @@ def test_the_area_starts_at_the_dose(route: Route) -> None:
     assert np.isclose(top[x == 0.0], start).any()
     # the area reaches down to the axis
     assert np.all(floats(shaded["from"]) == 0.0)
+
+
+def test_short_terminal_window_keeps_annotations_inside_and_apart() -> None:
+    tc = Timecourse(
+        time=np.arange(9),
+        value=[0, 1, 2, 3, 4, 6, 5, 1, 0.2],
+        time_unit="hr",
+        unit="mg/l",
+        substance="x",
+    )
+    chart = plot_nca(tc, nca_single(tc))
+    geometry = sbmlsim_core.figure_geometry(chart.to_json())["plots"]
+
+    def position(
+        frame: dict[str, Any], label: dict[str, Any], axis: str, length: str
+    ) -> float:
+        scale = frame[axis]
+        low, high, value = scale["low"], scale["high"], label[axis]
+        if scale["kind"] == "log":
+            low, high, value = np.log([low, high, value])
+        return frame["rect"][length] * (value - low) / (high - low)
+
+    for panel, frame in zip(plots(chart)[:2], geometry[:2], strict=True):
+        boxes = []
+        labels = kinds(panel, "text")
+        assert len(labels) == 5
+        for label in labels:
+            lines = label["text"].splitlines()
+            width = max(sbmlsim_core.text_width(line, label["size"]) for line in lines)
+            height = 1.2 * label["size"] * len(lines)
+            x = (
+                position(frame, label, "x", "width")
+                - width * {"start": 0, "middle": 0.5, "end": 1}[label["anchor"]]
+            )
+            y = (
+                position(frame, label, "y", "height")
+                - height * {"bottom": 0, "center": 0.5, "top": 1}[label["baseline"]]
+            )
+            assert 0 <= x <= frame["rect"]["width"] - width
+            assert 0 <= y <= frame["rect"]["height"] - height
+            for left, bottom, right, top in boxes:
+                assert (
+                    x + width <= left or y + height <= bottom or x >= right or y >= top
+                )
+            boxes.append((x, y, x + width, y + height))
