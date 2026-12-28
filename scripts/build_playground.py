@@ -19,10 +19,10 @@ from pkpdutils.console import console
 
 ROOT = Path(__file__).resolve().parents[1]
 PYODIDE = "314.0.8"
-CORE = "0.8.0"
+CORE = "0.9.1"
 # npm integrity pins include the Python ABI and the Rust ABI respectively.
 PYODIDE_INTEGRITY = "74Wq1kXOC+CCEzAfxuRAO701nAcCMLjf8NrwvWpu8S41dVMXwXmLQ05dYB+F4e46AdnGo0oq7YHSVUpHsoarLQ=="
-CORE_INTEGRITY = "H9C6QR4cqPEts2f8hcZ4fNoh3/OZjrryFxm5HkseEBNgw6N+dQCBScJ1I7O7ORAZD/Ell5lajVIt31rYS0O7yQ=="
+CORE_INTEGRITY = "avEkKWW3Oc/F7bruSqSq2tlwsbRFIjn9xP+5sIL8/5vBHcWVsTB5YminnSxnbczWtqyoRwXY/osTIPL5l/coAw=="
 RUNTIME_FILES = (
     "pyodide.mjs",
     "pyodide.asm.mjs",

@@ -30,6 +30,6 @@ print(result.to_quantities()["thalf"])
 
 ## Browser support
 
-The scratchpad uses Pyodide 314.0.8 (Python 3.14) and the WebAssembly build of pkpdutils-core 0.8.0. The Python package runs its usual data preparation, unit handling, fitting and result APIs. The NCA adapter passes the batch and options to the Rust kernel and reads its numeric columns, units and flags. The [runtime manifest](https://matthiaskoenig.github.io/pkpdutils/playground/runtime.json) identifies the exact wheel versions.
+The scratchpad uses Pyodide 314.0.8 (Python 3.14) and the WebAssembly build of pkpdutils-core 0.9.1. The Python package runs its usual data preparation, unit handling, fitting and result APIs. The NCA adapter passes the batch and options to the Rust kernel and reads its numeric columns, units and flags. The [runtime manifest](https://matthiaskoenig.github.io/pkpdutils/playground/runtime.json) identifies the exact wheel versions.
 
 Use a single worker (`n_workers=1`) for analyses. The adapter exposes the NCA batch operation. The interactive plots use the returned observations and model predictions directly in JavaScript. For native chart exports with `pkpdutils.plot`, parallel analyses, or operations that need other compiled bindings, use the [local installation](installation.md).
