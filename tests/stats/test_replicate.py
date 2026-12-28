@@ -137,7 +137,9 @@ def test_the_anova_table_adds_up_and_names_its_sources() -> None:
     ]
     assert list(anova["df"]) == [1, N - 2, 3, 1, 3 * N - 4]
     total = float(anova["sum_sq"].sum())
-    y = np.log(np.concatenate([samples["T"].values, samples["R"].values]))
+    test, reference = samples["T"].values, samples["R"].values
+    assert test is not None and reference is not None
+    y = np.log(np.concatenate([test, reference]))
     assert total == pytest.approx(float(((y - y.mean()) ** 2).sum()))
 
 

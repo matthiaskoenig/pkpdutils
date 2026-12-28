@@ -98,6 +98,7 @@ def plasma_curve(c0: float = 5.0) -> Timecourse:
 def test_excretion_derives_the_amount_from_concentration_and_volume() -> None:
     """The amount of a collection is the concentration times the volume."""
     exc = collected()
+    assert exc.amount is not None
     concentration = exc.amount / VOLUME
     derived = Excretion(
         start=EDGES[:-1],
