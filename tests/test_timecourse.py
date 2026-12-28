@@ -528,3 +528,21 @@ def test_timecourse_keeps_unknown_counts_zero_spread_and_empty_points() -> None:
     )
     assert tc.se is not None
     np.testing.assert_allclose(tc.se, [np.nan, np.nan, 0.5], equal_nan=True)
+
+
+def test_single_dose_protocol_owns_arrays_and_keeps_validation() -> None:
+    dose = Dose(amount=10, unit="mg", route=Route.IV_INFUSION, duration=2)
+
+    def curve(d: Dose) -> Timecourse:
+        return Timecourse(
+            time=[1, 2], value=[1, 2], time_unit="hr", unit="mg/l", dose=d
+        )
+
+    first, second = curve(dose), curve(dose)
+    assert first.dosing is not None
+    first.dosing.amounts[0] = 15
+    assert second.dose == dose
+    with pytest.raises(ValueError, match="non-negative"):
+        curve(dose.model_copy(update={"amount": -1}))
+    with pytest.raises(ValueError, match="duration"):
+        curve(dose.model_copy(update={"duration": 0}))

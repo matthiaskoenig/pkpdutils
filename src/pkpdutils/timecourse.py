@@ -205,6 +205,17 @@ def _as_float_array(name: str, values: Any) -> np.ndarray:
     return array
 
 
+def _time_order(times: np.ndarray, duplicate_error: str) -> np.ndarray | None:
+    """Return a permutation only for unsorted finite times. Reject ties."""
+    if times.size < 2 or (times[1:] > times[:-1]).all():
+        return None
+    order = np.argsort(times, kind="stable")
+    sorted_times = times[order]
+    if (sorted_times[1:] == sorted_times[:-1]).any():
+        raise ValueError(duplicate_error)
+    return order
+
+
 def _values_equal(a: float | np.ndarray | None, b: float | np.ndarray | None) -> bool:
     """Compare two optional numbers or arrays, `NaN` equals `NaN`.
 
@@ -353,15 +364,13 @@ class Dosing(BaseModel):
                 f"'times' has length {times.size}"
             )
 
-        order = np.argsort(times, kind="stable")
-        if not np.array_equal(order, np.arange(times.size)):
+        order = _time_order(times, "Duplicate dose times")
+        if order is not None:
             logger.warning("The dose times of the protocol were not sorted")
             times = times[order]
             amounts = amounts[order]
             if durations is not None:
                 durations = durations[order]
-        if np.unique(times).size != times.size:
-            raise ValueError("Duplicate dose times")
 
         if self.route is Route.IV_INFUSION:
             # `NaN` is not caught by the comparison and would reach the
@@ -391,13 +400,18 @@ class Dosing(BaseModel):
         Returns:
             The protocol.
         """
-        return cls(
-            amounts=[dose.amount],
-            times=[dose.time],
-            durations=None if dose.duration is None else [dose.duration],
-            unit=dose.unit,
-            route=dose.route,
-        )
+        return cls.model_validate(cls._single_fields(dose))
+
+    @staticmethod
+    def _single_fields(dose: Dose) -> dict[str, Any]:
+        """Pass raw fields to the enclosing validator to validate only once."""
+        return {
+            "amounts": [dose.amount],
+            "times": [dose.time],
+            "durations": None if dose.duration is None else [dose.duration],
+            "unit": dose.unit,
+            "route": dose.route,
+        }
 
     @classmethod
     def from_doses(cls, doses: Sequence[Dose]) -> "Dosing":
@@ -666,8 +680,7 @@ class Timecourse(BaseModel):
             raise ValueError("'time' contains NaN")
         if not np.isfinite(time).all():
             raise ValueError("'time' must be finite")
-        if np.unique(time).size != time.size:
-            raise ValueError("'time' contains duplicate values")
+        order = _time_order(time, "'time' contains duplicate values")
 
         arrays: dict[str, np.ndarray | None] = {}
         for key in ("sd", "se"):
@@ -705,8 +718,7 @@ class Timecourse(BaseModel):
                 arrays["sd"] = arrays["se"] * sqrt_n
 
         # sort by time
-        order = np.argsort(time)
-        if not np.array_equal(order, np.arange(time.size)):
+        if order is not None:
             logger.warning("Unsorted time points are sorted by time")
             time = time[order]
             value = value[order]
@@ -747,7 +759,9 @@ class Timecourse(BaseModel):
             return data
         if data.get("dosing") is not None:
             raise ValueError("Give 'dose' or 'dosing', not both")
-        data["dosing"] = dose if isinstance(dose, Dosing) else Dosing.single(dose)
+        data["dosing"] = (
+            dose if isinstance(dose, Dosing) else Dosing._single_fields(dose)
+        )
         return data
 
     @model_validator(mode="after")
@@ -1782,6 +1796,7 @@ class _SampleArrays:
         dose_unit: unit of the doses, `None` without doses
         times: the sampling times, the shared grid itself when `shared_grid`
         shared_grid: whether every sample has the same sampling times
+        ordered_grid: whether that shared grid is already strictly increasing
         values: the values
         sd: the standard deviations, `None` without
         se: the standard errors, `None` without
@@ -1807,6 +1822,7 @@ class _SampleArrays:
     dose_unit: str | None
     times: np.ndarray
     shared_grid: bool
+    ordered_grid: bool
     values: np.ndarray
     sd: np.ndarray | None
     se: np.ndarray | None
@@ -1846,8 +1862,9 @@ class Timecourses:
     `substance`, `time_unit` and `unit` in its `attrs`, `tissue` when the
     curves name one and `route` only when doses are present. The properties
     `times` and `values` return the `(*sample_shape, n_time)` arrays every
-    analysis of the package works on; iteration and `sel`/`isel` give single
-    `Timecourse` objects.
+    analysis of the package works on. Iteration and `sel`/`isel` give single
+    `Timecourse` objects. For curve lengths in iteration order, use
+    `batch.sizes.ravel().tolist()` to skip constructing each model.
 
     A batch whose samples share one substance and one route carries both in
     `attrs`; a batch of several analytes or of several routes carries them as
@@ -2153,6 +2170,23 @@ class Timecourses:
         return "dose_amount" in self.ds
 
     # --- arrays -------------------------------------------------------------
+
+    @property
+    def sizes(self) -> np.ndarray:
+        """Number of non-padding time points per sample, shaped like `sample_shape`.
+
+        Counts times even when their measured values are missing. This reads
+        only the time grid and does not construct or validate individual curves.
+        """
+        if TIMES_VAR not in self.ds:
+            grid = self.ds[TIME_DIM].to_numpy()
+            return np.full(
+                self.sample_shape,
+                grid.size - np.count_nonzero(np.isnan(grid)),
+                dtype=np.intp,
+            )
+        times = self.times
+        return np.asarray(self.n_time - np.count_nonzero(np.isnan(times), axis=-1))
 
     @property
     def times(self) -> np.ndarray:
@@ -3141,8 +3175,10 @@ class Timecourses:
 
         per_sample = aligned(TIMES_VAR)
         shared = per_sample is None
+        # Check the ordering once on a snapshot. Mutating the underlying
+        # dataset during iteration must not invalidate that check.
         times = (
-            np.asarray(variables[TIME_DIM].values, dtype=np.float64)
+            np.array(variables[TIME_DIM].values, dtype=np.float64, copy=True)
             if per_sample is None
             else per_sample
         )
@@ -3172,6 +3208,7 @@ class Timecourses:
             dose_unit=self.dose_unit,
             times=times,
             shared_grid=shared,
+            ordered_grid=shared and bool((times[1:] > times[:-1]).all()),
             values=values,
             sd=sd,
             se=se,
@@ -3266,7 +3303,11 @@ class Timecourses:
         if dosing is not None:
             data["dosing"] = dosing
         curve = data["time"]
-        if arrays.complete and curve.size >= 2 and bool((np.diff(curve) > 0).all()):
+        if (
+            arrays.complete
+            and curve.size >= 2
+            and (arrays.ordered_grid or bool((curve[1:] > curve[:-1]).all()))
+        ):
             self._check_units_once(arrays)
             return Timecourse.model_construct(**data)
         return Timecourse(**data)

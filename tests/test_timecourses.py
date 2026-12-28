@@ -2133,3 +2133,30 @@ class TestOrderedArrays:
         batch = Timecourses(ds)
         assert np.allclose(batch.values, V)
         assert not isinstance(batch.values, type(values))
+
+
+def test_sizes_count_time_padding_without_constructing_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = make_batch()
+    times = np.broadcast_to(T, (2, 2, 4)).copy()
+    times[0, 0, 2:] = np.nan
+    times[1, 0, 3:] = np.nan
+    values = np.ones_like(times)
+    values[np.isnan(times)] = np.nan
+    values[0, 1, 1] = np.nan
+    ragged = Timecourses.from_arrays(
+        times, values, time_unit="hr", unit="mg/l", dims=("group", "subject")
+    )
+    expected = [tc.size for tc in ragged]
+
+    def forbid(*args: Any) -> None:
+        raise AssertionError("sizes only needs the grid")
+
+    monkeypatch.setattr(Timecourses, "_timecourse_at", forbid)
+    np.testing.assert_array_equal(shared.sizes, [4, 4, 4])
+    np.testing.assert_array_equal(ragged.sizes, [[2, 4], [3, 4]])
+    assert ragged.sizes.ravel().tolist() == expected
+    scalar = Timecourses(shared.ds.isel(individual=0))
+    assert scalar.sizes.shape == ()
+    assert scalar.sizes.item() == 4
