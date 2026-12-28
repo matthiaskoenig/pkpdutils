@@ -2110,3 +2110,21 @@ def test_kernel_receives_an_explicit_worker_plan(
     engine.kernel_result(curves, NCAOptions())
     engine.kernel_result(curves, NCAOptions(n_workers=3))
     assert plans == [1, 3]
+
+
+def test_bootstrap_workers_count_replicates(monkeypatch: pytest.MonkeyPatch) -> None:
+    plans = []
+
+    def analyze(*args: Any, n_workers: int | None) -> dict[str, Any]:
+        plans.append(n_workers)
+        return {}
+
+    monkeypatch.setattr(pkpdutils_core, "analyze_batch", analyze)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 4)
+    curves = group_batch()
+    engine.kernel_result(curves, NCAOptions(n_boot=20_000, seed=1))
+    engine.kernel_result(curves, NCAOptions(n_boot=20_000, n_workers=1, seed=1))
+    engine.kernel_result(
+        curves, NCAOptions(n_boot=20_000, uncertainty=UncertaintyMethod.DELTA)
+    )
+    assert plans == [4, 1, 1]

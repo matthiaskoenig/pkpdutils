@@ -126,6 +126,7 @@ from pkpdutils.nca.options import (
     TEXT_KEY_TYPES,
     WINDOW_DEFAULT_KEY,
     NCAOptions,
+    UncertaintyMethod,
     encode_window_key,
 )
 from pkpdutils.nca.result import parameter_unit
@@ -877,11 +878,19 @@ def kernel_result(
     """
     analyze = pkpdutils_core.analyze_batch  # ty: ignore[missing-attribute]
     batch, kernel_options = _check_prepared(timecourses, options, prepared).dicts
+    # Each bootstrap replicate is an independent kernel row. Count the
+    # actual work for automatic plans, including a single large group.
+    work_rows = timecourses.n_samples
+    if (
+        options.resolve_uncertainty(timecourses.has_uncertainty)
+        is UncertaintyMethod.BOOTSTRAP
+    ):
+        work_rows *= options.n_boot
     return dict(
         analyze(
             batch,
             kernel_options,
-            n_workers=resolve_workers(options.n_workers, timecourses.n_samples),
+            n_workers=resolve_workers(options.n_workers, work_rows),
         )
     )
 
