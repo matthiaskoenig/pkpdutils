@@ -551,7 +551,8 @@ class NCAOptions(BaseModel):
         n_workers: number of threads for Python or row shards for Rust.
             With `None`, multiprocessing children run serially. The main
             process runs serially below 20 000 rows and uses up to 8 workers
-            from that threshold. An explicit count takes precedence. Pass
+            from that threshold. For the Rust bootstrap each replicate counts
+            as one row. An explicit count takes precedence. Pass
             `1` inside other process pools to avoid nested parallelism.
         chunk_rows: most rows of a chunk of the vectorized core, which bounds
             its memory: a run holds the temporaries of as many chunks as run

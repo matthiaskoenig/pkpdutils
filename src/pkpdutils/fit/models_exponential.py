@@ -185,6 +185,11 @@ class MonoExp(Model):
         """The curve."""
         return p[0] * np.exp(-p[1] * x)
 
+    def jacobian(self, x: np.ndarray, p: np.ndarray) -> np.ndarray:
+        """Prediction derivatives with respect to amplitude and rate."""
+        decay = np.exp(-p[1] * x)
+        return np.column_stack((decay, -x * (p[0] * decay)))
+
     def derived(self, p: np.ndarray) -> dict[str, float]:
         """Half-life and area."""
         return {"thalf": LN2 / p[1], "auc": p[0] / p[1]}

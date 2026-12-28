@@ -580,3 +580,57 @@ def test_fit_rejects_a_sample_dimension_that_collides_with_a_result_variable() -
 def test_invalid_parameter_options_raise_before_fit(options):
     with pytest.raises(ValueError):
         fit(MonoExp(), T, 2 * np.exp(-0.3 * T), options=options)
+
+
+@pytest.mark.parametrize("scale", list(ParameterScale))
+@pytest.mark.parametrize("fixed", [{}, {"a": 10.0}, {"k": 0.3}])
+def test_monoexp_weighted_jacobian(
+    monkeypatch: pytest.MonkeyPatch, scale: ParameterScale, fixed: dict[str, float]
+) -> None:
+    """Check the actual solver input, including refits and fixed columns."""
+    import scipy.optimize
+
+    solve = scipy.optimize.least_squares
+    checked = 0
+
+    def check(fun: Any, x0: np.ndarray, **kwargs: Any) -> Any:
+        nonlocal checked
+        jac = kwargs["jac"]
+        assert callable(jac)
+        h = 1e-6
+        numeric = np.column_stack(
+            [(fun(x0 + d) - fun(x0 - d)) / (2 * h) for d in h * np.eye(x0.size)]
+        )
+        np.testing.assert_allclose(jac(x0), numeric, rtol=2e-6, atol=1e-7)
+        checked += 1
+        return solve(fun, x0, **kwargs)
+
+    monkeypatch.setattr(scipy.optimize, "least_squares", check)
+    _, y = noisy_monoexp(np.random.default_rng(42))
+    fit(
+        MonoExp(),
+        T,
+        y,
+        sd=0.1 * y,
+        options=FitOptions(
+            parameter_scale=scale,
+            weighting=Weighting.INV_SD,
+            fixed=fixed,
+            loss="soft_l1",
+            bootstrap=2,
+            seed=3,
+        ),
+    )
+    assert checked == 3
+
+
+def test_overridden_prediction_retains_numerical_jacobian() -> None:
+    class CustomDecay(MonoExp):
+        def predict(self, x: np.ndarray, p: np.ndarray) -> np.ndarray:
+            return p[0] * np.exp(-2 * p[1] * x)
+
+        def jacobian(self, x: np.ndarray, p: np.ndarray) -> np.ndarray:
+            raise AssertionError("MonoExp derivatives cannot be assumed here")
+
+    result = fit(CustomDecay(), T, 10.0 * np.exp(-0.3 * T))
+    assert result.to_quantities()["k"].magnitude == pytest.approx(0.15)
