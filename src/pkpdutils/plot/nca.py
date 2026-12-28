@@ -1,10 +1,12 @@
 """Diagnostic figures of the non-compartmental analysis."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial as bind
 from typing import Any, Literal
 
 import numpy as np
+import sbmlsim_core
 from sbmlsim_core.chart import Chart, ChartAxis, ChartPlot
 
 from pkpdutils.nca.intervals import INTERVAL_DIM, INTERVAL_PREFIX
@@ -486,20 +488,124 @@ class _Panel:
         self.y.append(np.asarray(y, dtype=float).ravel())
 
 
-def _write(plot: ChartPlot, annotations: Sequence[_Annotation], size: float) -> None:
-    """Write the annotations of a panel, their offsets converted with its frame.
+def _pixel(
+    value: float, limits: tuple[float, float], log: bool, length: float
+) -> float:
+    """Map a data coordinate to the distance from the lower left of the panel."""
+    low, high = limits
+    if log:
+        low, high, value = np.log([low, high, max(low, value)])
+    return float((value - low) / (high - low) * length)
 
-    Args:
-        plot: the panel, with every other element drawn
-        annotations: the texts
-        size: their font size
-    """
+
+def _label_position(
+    frame: Frame,
+    left: float,
+    bottom: float,
+    width: float,
+    height: float,
+    pad: float,
+    occupied: list[tuple[float, float, float, float]],
+    tx: np.ndarray,
+    cy: np.ndarray,
+) -> tuple[float, float]:
+    """Find the nearest free rectangle, preferring clear space beside the curve."""
+    right = frame.width - width - pad
+    top = frame.height - height - pad
+    x = min(max(left, pad), right)
+    y = min(max(bottom, pad), top)
+    xs = [x, pad, right, *np.linspace(pad, right, 17)]
+    ys = [y, pad, top]
+    for x_min, y_min, x_max, y_max in occupied:
+        xs.extend([x_min - width - pad, x_max + pad])
+        ys.extend([y_min - height - pad, y_max + pad])
+    best = (np.inf, x, y)
+    for u in xs:
+        if not pad <= u <= right:
+            continue
+        across = cy[(tx >= u - pad) & (tx <= u + width + pad) & np.isfinite(cy)]
+        low = float(across.min()) if across.size else np.inf
+        high = float(across.max()) if across.size else -np.inf
+        for v in [*ys, low - height - pad, high + pad]:
+            if not pad <= v <= top:
+                continue
+            if any(
+                u + width + pad / 2 > x_min
+                and u < x_max + pad / 2
+                and v + height + pad / 2 > y_min
+                and v < y_max + pad / 2
+                for x_min, y_min, x_max, y_max in occupied
+            ):
+                continue
+            cost = (u - x) ** 2 + (v - y) ** 2
+            if v < high + pad and v + height > low - pad:
+                cost += (0.4 * frame.width) ** 2
+            best = min(best, (cost, u, v))
+    return best[1], best[2]
+
+
+def _write(
+    plot: ChartPlot,
+    annotations: Sequence[_Annotation],
+    size: float,
+    *,
+    curve: tuple[np.ndarray, np.ndarray] | None = None,
+) -> None:
+    """Place NCA labels in the nearest free space, using the renderer's font metrics."""
     if not annotations:
         return
     frame = Frame.of(plot)
+    occupied: list[tuple[float, float, float, float]] = []
+    if curve is not None:
+        # Sample the polyline in display coordinates, including the tail. A
+        # horizontal span of a label then has a range of heights to avoid.
+        t, c = curve
+        valid = np.isfinite(t) & np.isfinite(c)
+        tx = (t[valid] - frame.x[0]) * frame.width / (frame.x[1] - frame.x[0])
+        cy = c[valid]
+        low, high = frame.y
+        if frame.log_y:
+            cy = np.log(np.maximum(cy, low))
+            low, high = np.log([low, high])
+        cy = (cy - low) * frame.height / (high - low)
+        if tx.size:
+            grid = np.arange(0, frame.width, 2.0)
+            cy = np.concatenate(
+                [cy, np.interp(grid, tx, cy, left=np.nan, right=np.nan)]
+            )
+            tx = np.concatenate([tx, grid])
     for a in annotations:
         if a.axes is not None:
             x, y = frame.at(*a.axes)
+        elif a.inside is not None:
+            x, top = a.xy
+            y = (
+                float(np.sqrt(max(top, 1e-300) * frame.y[0]))
+                if frame.log_y
+                else a.inside * top
+            )
+        else:
+            x, y = frame.offset(a.xy[0], a.xy[1], *a.offset)
+        font = size
+        moved = False
+        if curve is not None:
+            lines = a.text.splitlines()
+            width = max(sbmlsim_core.text_width(line, size) for line in lines)
+            height = 1.25 * size * len(lines)
+            pad = min(0.9 * size, frame.width / 8, frame.height / 8)
+            scale = min(1.0, (frame.width - 2 * pad) / max(width, 1.0))
+            width, height, font = width * scale, height * scale, size * scale
+            dx = {"start": 0.0, "middle": width / 2, "end": width}[a.anchor]
+            dy = {"bottom": 0.0, "center": height / 2, "top": height}[a.baseline]
+            left = _pixel(x, frame.x, frame.log_x, frame.width) - dx
+            bottom = _pixel(y, frame.y, frame.log_y, frame.height) - dy
+            u, v = _label_position(
+                frame, left, bottom, width, height, pad, occupied, tx, cy
+            )
+            occupied.append((u, v, u + width, v + height))
+            moved = (u, v) != (left, bottom)
+            x, y = frame.at((u + dx) / frame.width, (v + dy) / frame.height)
+        if a.axes is not None:
             plot.arrow(
                 a.xy[0],
                 a.xy[1],
@@ -511,24 +617,15 @@ def _write(plot: ChartPlot, annotations: Sequence[_Annotation], size: float) -> 
                 color=a.color,
                 clip=False,
             )
-        elif a.inside is not None:
-            x, top = a.xy
-            y = (
-                float(np.sqrt(max(top, 1e-300) * frame.y[0]))
-                if frame.log_y
-                else a.inside * top
-            )
-        else:
-            x, y = frame.offset(a.xy[0], a.xy[1], *a.offset)
         plot.text(
             x,
             y,
             a.text,
-            size=size,
+            size=font,
             color=a.color,
             anchor=a.anchor,
             baseline=a.baseline,
-            box={**_TEXT_BOX, "padding": 0.2 * size} if a.box else None,
+            box={**_TEXT_BOX, "padding": 0.2 * font} if a.box or moved else None,
             clip=False,
         )
 
@@ -679,6 +776,7 @@ def _nca_panel(
     column_span: int = 1,
     shared: bool = False,
     windows: Sequence[float] = (),
+    deferred: list[Callable[[], None]] | None = None,
 ) -> ChartPlot:
     """The panel of `draw_nca_panel` in a cell of a chart.
 
@@ -704,6 +802,7 @@ def _nca_panel(
         column_span: the columns the panel spans.
         shared: whether the legend is shared by several panels, which labels
             the regression line `TERMINAL_LABEL` instead of its `lambda_z`.
+        deferred: draw labels after all panels have established their geometry.
         windows: the bounds of the chosen window of the terminal regression,
             drawn as dashed lines (`plot_terminal_windows`).
 
@@ -1115,7 +1214,18 @@ def _nca_panel(
                     inside=0.5,
                 )
             )
-    _write(plot, notes, style.annotation_fontsize)
+    if notes:
+        curve = (t, c)
+        if extrapolated is not None:
+            curve = (
+                np.concatenate([t, extrapolated[0]]),
+                np.concatenate([c, extrapolated[1]]),
+            )
+        write = bind(_write, plot, notes, style.annotation_fontsize, curve=curve)
+        if deferred is None:
+            write()
+        else:
+            deferred.append(write)
     return plot
 
 
@@ -1211,7 +1321,9 @@ def plot_nca(
         title=heading,
         fonts=_FONTS,
     )
+    deferred: list[Callable[[], None]] = []
     common: dict[str, Any] = {
+        "deferred": deferred,
         "annotate": annotate,
         "spread": spread,
         "ci_level": ci_level,
@@ -1257,6 +1369,8 @@ def plot_nca(
             style,
             column_span=table_span,
         )
+    for write in deferred:
+        write()
     return target
 
 
@@ -1554,6 +1668,7 @@ def plot_nca_grid(
             }
         ],
     )
+    deferred: list[Callable[[], None]] = []
     indices = list(np.ndindex(*timecourses.sample_shape))
     units = {"dose": timecourses.dose_unit} if "dose" in timecourses.ds.coords else {}
     parameter_units = {name: result.units(name) for name in result._variables}
@@ -1589,7 +1704,10 @@ def plot_nca_grid(
             style=style,
             # a legend of the figure names the regression of no single panel
             shared=own,
+            deferred=deferred,
         )
+    for write in deferred:
+        write()
     return target
 
 
