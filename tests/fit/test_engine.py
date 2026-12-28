@@ -634,3 +634,67 @@ def test_overridden_prediction_retains_numerical_jacobian() -> None:
 
     result = fit(CustomDecay(), T, 10.0 * np.exp(-0.3 * T))
     assert result.to_quantities()["k"].magnitude == pytest.approx(0.15)
+
+
+def test_monoexp_batch_starts_fall_back_per_row() -> None:
+    x = np.tile(T, (5, 1))
+    y = 10 * np.exp(-0.3 * x)
+    x[1, 0] += 0.1
+    y[2, 0] = np.nan
+    y[3, 1] = 0
+    y[4] = T
+    starts = MonoExp.batch_starts(x, y)
+    assert starts is not None
+    np.testing.assert_allclose(starts[0], [10, 0.3], rtol=1e-14)
+    assert np.isnan(starts[1:]).all()
+    assert MonoExp.batch_starts(np.ones_like(x), y) is None
+
+
+def test_fit_prepares_layout_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    prepare = engine._problem
+
+    def count(model: Model, options: FitOptions) -> Any:
+        calls.append(model)
+        return prepare(model, options)
+
+    monkeypatch.setattr(engine, "_problem", count)
+    model = MonoExp()
+    x = np.tile(T, (4, 1))
+    y = 10 * np.exp(-0.3 * x)
+    y[1, 1] = np.nan
+    rows = fit_rows(model, x, y, None, FitOptions(seed=123, n_workers=1))
+    assert calls == [model]
+    for row in rows:
+        np.testing.assert_allclose(row.p, [10, 0.3])
+
+
+def test_automatic_fit_workers_for_medium_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    import __main__
+
+    plans = []
+
+    class Pool:
+        def map(self, job: Any, blocks: Any) -> list[Any]:
+            assert sum(len(block[0]) for block in blocks) == 500
+            return []
+
+    def pool(kind: ExecutorKind, n_workers: int) -> Any:
+        plans.append(n_workers)
+        return nullcontext(Pool())
+
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 12)
+    monkeypatch.setattr(__main__, "__file__", "script.py", raising=False)
+    monkeypatch.setattr(engine, "worker_pool", pool)
+    x = np.tile(T, (500, 1))
+    y = 10 * np.exp(-0.3 * x)
+    for workers in [None, 6]:
+        fit_rows(MonoExp(), x, y, None, FitOptions(n_workers=workers))
+    monkeypatch.setattr(__main__, "__file__", "<stdin>")
+    monkeypatch.setattr(engine, "_fit_block", lambda *args: [])
+    fit_rows(MonoExp(), x, y, None, FitOptions())
+    assert plans == [4, 6]

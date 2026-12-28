@@ -2160,3 +2160,53 @@ def test_sizes_count_time_padding_without_constructing_models(
     scalar = Timecourses(shared.ds.isel(individual=0))
     assert scalar.sizes.shape == ()
     assert scalar.sizes.item() == 4
+
+
+def test_iteration_across_single_dose_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    batch = Timecourses.from_arrays(
+        T,
+        np.ones((1026, T.size)),
+        time_unit="hr",
+        unit="mg/l",
+        dims=("subject",),
+        coords={"subject": np.arange(1026)},
+        dose=Dose(amount=100, unit="mg"),
+    )
+    batch.ds.coords["route"] = (
+        "subject",
+        ["oral"] * 1024 + ["iv_infusion", "iv_bolus"],
+    )
+    batch.ds["dose_duration"].values[1024, 0] = 2.0
+    batch.ds["dose_amount"].values[1023, 0] = np.nan
+    fallback = []
+    original = Timecourses._dosing_at
+
+    def track(self: Timecourses, arrays: Any, index: tuple[int, ...]) -> Dosing | None:
+        fallback.append(index)
+        return original(self, arrays, index)
+
+    monkeypatch.setattr(Timecourses, "_dosing_at", track)
+    curves = list(batch)
+    assert fallback == [(1023,)]
+    assert curves[1023].dosing is None
+    assert curves[1024].label == "1024"
+    assert curves[1024].dose == Dose(
+        amount=100, unit="mg", route=Route.IV_INFUSION, duration=2.0
+    )
+    assert curves[1025].dose == Dose(amount=100, unit="mg", route=Route.IV_BOLUS)
+    protocol = curves[1024].dosing
+    assert protocol is not None and protocol.durations is not None
+    protocol.durations[0] = 3
+    protocol.amounts[0] = 50
+    assert batch.ds["dose_duration"].values[1024, 0] == 2.0
+    assert batch.ds["dose_amount"].values[1024, 0] == 100.0
+    assert [curve.size for curve in curves] == batch.sizes.ravel().tolist()
+
+
+def test_iteration_validates_invalid_dose_when_reached() -> None:
+    batch = make_batch()
+    batch.ds["dose_amount"].values[1, 0] = -1
+    curves = iter(batch)
+    assert next(curves).label == "a"
+    with pytest.raises(ValueError, match="non-negative"):
+        next(curves)

@@ -270,6 +270,12 @@ def case_iterate() -> Case:
     return Case("5 000 curves of a batch", lambda: [tc.size for tc in batch])
 
 
+def case_sizes() -> Case:
+    """Read lengths in iteration order without constructing individual curves."""
+    batch = mono_batch(5_000)
+    return Case("5 000 curve lengths", lambda: batch.sizes.ravel().tolist())
+
+
 def case_mean_ragged() -> Case:
     """Aggregation when every sample has distinct actual sampling times."""
     n_rows, n_time = 3_000, 20
@@ -329,6 +335,7 @@ CASES: dict[str, Callable[[], Case]] = {
     "fit": case_fit,
     "constructors": case_constructors,
     "iterate": case_iterate,
+    "sizes": case_sizes,
     "mean-ragged": case_mean_ragged,
     "nested-samples": case_nested_samples,
     "delta-long": case_delta_long,

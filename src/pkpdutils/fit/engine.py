@@ -25,8 +25,8 @@ of the replicate parameters, an alternative to the Jacobian-based ones above
 that does not rely on the local linear approximation; fewer than two
 converged replicates fall back to the Jacobian-based statistics and set
 `FitFlag.BOOTSTRAP_FALLBACK`. `fit_rows` distributes the rows over the shared
-process pool (`pkpdutils.parallel`) for a batch of more than
-`FIT_WORKER_THRESHOLD` rows or an explicit `options.n_workers > 1`, with one
+process pool (`pkpdutils.parallel`) for a batch reaching its worker
+threshold or an explicit `options.n_workers > 1`, with one
 child seed per row drawn up front so serial and pooled runs agree;
 `pkpdutils.fit.compare` ranks several models on the same data by the corrected
 Akaike information criterion (Burnham & Anderson 2002).
@@ -43,6 +43,7 @@ a covariance or a statistic which is not finite is `NaN` and flagged
 import functools
 import logging
 import math
+import sys
 import warnings
 from collections.abc import Sequence
 from concurrent.futures.process import BrokenProcessPool
@@ -64,16 +65,10 @@ logger = logging.getLogger(__name__)
 
 LN10 = math.log(10.0)
 
-#: rows from which `fit_rows` uses the process pool with `n_workers=None`.
-#: The pool is shared and started once per process, but that start is an
-#: import of `pkpdutils` and its dependencies in every worker, about a second,
-#: which a batch has to be big enough to earn back on its own: the measured
-#: break-even against the serial run is around 1 500 rows of the cheapest model
-#: (a mono-exponential row of about 1 ms), so the automatic default stays
-#: serial below 2 000 rows and a script whose rows are more expensive - several
-#: starts, a residual bootstrap, a sum of exponentials - asks for the pool with
-#: an explicit `FitOptions.n_workers`.
-FIT_WORKER_THRESHOLD = 2_000
+#: Repeated medium fits benefit from four workers. Reserve the full
+#: eight-process pool for batches large enough to amortize its startup.
+FIT_WORKER_THRESHOLD = 500
+FIT_FULL_POOL_THRESHOLD = 2_000
 
 
 @dataclass
@@ -340,17 +335,28 @@ def covariance(
     return cov, FitFlag.NONE
 
 
-def _problem(
-    model: Model, options: FitOptions
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[ParameterScale], np.ndarray]:
-    """Free-parameter mask, bounds, scales and fixed values of a model under the options.
+@dataclass(frozen=True)
+class _FitProblem:
+    """Parameter layout shared by all rows, in the model's original order."""
+
+    free: np.ndarray
+    free_indices: np.ndarray
+    lower: np.ndarray
+    upper: np.ndarray
+    scales: tuple[ParameterScale, ...]
+    fixed_values: np.ndarray
+    scaled_bounds: tuple[np.ndarray, np.ndarray]
+
+
+def _problem(model: Model, options: FitOptions) -> _FitProblem:
+    """Validate the options and prepare both sets of bounds once.
 
     Args:
         model: the model.
         options: the options.
 
     Returns:
-        `(free, lower, upper, scales, fixed_values)` in the order of the parameters.
+        The parameter layout in model order.
 
     Raises:
         ValueError: if an option names a parameter the model does not have.
@@ -382,9 +388,13 @@ def _problem(
                 )
         if name in options.initial and not np.isfinite(options.initial[name]):
             raise ValueError(f"Initial value of '{name}' must be finite")
-    scales = [options.scale_of(parameter) for parameter in model.parameters]
+    scales = tuple(options.scale_of(parameter) for parameter in model.parameters)
     fixed_values = np.array([options.fixed.get(name, np.nan) for name in names])
-    return free, lower, upper, scales, fixed_values
+    indices = np.flatnonzero(free)
+    lo, hi = bounds_in_scale(lower, upper, scales)
+    if indices.size != free.size:
+        lo, hi = lo[free], hi[free]
+    return _FitProblem(free, indices, lower, upper, scales, fixed_values, (lo, hi))
 
 
 def _start_vector(
@@ -395,6 +405,7 @@ def _start_vector(
     lower: np.ndarray,
     upper: np.ndarray,
     scales: Sequence[ParameterScale],
+    guess: np.ndarray | None = None,
 ) -> np.ndarray:
     """Initial guess inside the bounds, overridden by `options.initial`.
 
@@ -406,6 +417,7 @@ def _start_vector(
         lower: lower bounds on the linear scale.
         upper: upper bounds on the linear scale.
         scales: the scale per parameter.
+        guess: optional initial guess prepared for the batch.
 
     Returns:
         A start vector strictly inside the bounds.
@@ -418,7 +430,9 @@ def _start_vector(
     # default start of every parameter
     try:
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-            p0 = np.array(model.initial_guess(x, y), dtype=np.float64)
+            p0 = np.array(
+                model.initial_guess(x, y) if guess is None else guess, dtype=np.float64
+            )
     except (np.linalg.LinAlgError, ValueError) as err:
         logger.debug("initial guess of %s failed: %s", model.name, err)
         p0 = np.full(model.n_parameters, np.nan)
@@ -640,6 +654,9 @@ def fit_row(
     sd: np.ndarray | None,
     options: FitOptions,
     rng: np.random.Generator,
+    *,
+    _prepared: _FitProblem | None = None,
+    _guess: np.ndarray | None = None,
 ) -> RowFit:
     """Fit one row from one or several start points and compute its statistics.
 
@@ -660,6 +677,8 @@ def fit_row(
         sd: standard deviation per point for `Weighting.INV_SD`, else `None`
         options: the options
         rng: random generator of the start points
+        _prepared: validated layout shared by the batch
+        _guess: optional precomputed MonoExp start
 
     Returns:
         The fit of the row.
@@ -677,23 +696,34 @@ def fit_row(
             ok &= np.isfinite(sd) & (sd > 0)
     names = model.parameter_names
     k_all = len(names)
-    free, lower, upper, scales, fixed_values = _problem(model, options)
-    k = int(free.sum())
+    problem = _prepared if _prepared is not None else _problem(model, options)
+    free, lower, upper = problem.free, problem.lower, problem.upper
+    scales, fixed_values = problem.scales, problem.fixed_values
+    k = problem.free_indices.size
     n = int(ok.sum())
     if n < 2:
         # fewer than two points is no curve at all, there is nothing to fit
         return _nan_rowfit(k_all, x.size, 0, int(FitFlag.NO_DATA), model)
     if n < k + 1:
         return _nan_rowfit(k_all, x.size, n, int(FitFlag.TOO_FEW_POINTS), model)
-    xs, ys = x[ok], y[ok]
-    sqrt_var = residual_sd(ys, None if sd is None else sd[ok], options.weighting)
-    p0 = _start_vector(model, xs, ys, options, lower, upper, scales)
-    p0 = np.where(free, p0, fixed_values)
-    lq_all, uq_all = bounds_in_scale(lower, upper, scales)
+    complete = n == x.size and type(model) is MonoExp
+    xs, ys = (x, y) if complete else (x[ok], y[ok])
+    sqrt_var = residual_sd(
+        ys, sd if sd is None or complete else sd[ok], options.weighting
+    )
+    p0 = _start_vector(
+        model, xs, ys, options, lower, upper, scales, _guess if complete else None
+    )
+    all_free = k == k_all
+    if not all_free:
+        p0 = np.where(free, p0, fixed_values)
+    bounds = problem.scaled_bounds
     q0_all = to_scale(p0, scales)
 
     def full_p(q_free: np.ndarray) -> np.ndarray:
         """The full parameter vector on the linear scale from the free parameters."""
+        if all_free:
+            return from_scale(q_free, scales)
         q = q0_all.copy()
         q[free] = q_free
         p_full = from_scale(q, scales)
@@ -716,17 +746,16 @@ def fit_row(
             jac = prediction_jacobian(xs, p)
             jac *= -scale_derivative(p, scales)
             jac /= sqrt_var[:, None]
-            return jac[:, free]
+            return jac if all_free else jac[:, free]
 
         jacobian = residual_jacobian
     else:
         jacobian = "2-point"
 
     starts = _starts(
-        q0_all[free],
-        lq_all[free],
-        uq_all[free],
-        [s for s, f in zip(scales, free, strict=True) if f],
+        q0_all if all_free else q0_all[free],
+        *bounds,
+        scales if all_free else [s for s, f in zip(scales, free, strict=True) if f],
         options,
         rng,
     )
@@ -763,7 +792,7 @@ def fit_row(
                     residuals,
                     q_start,
                     jac=jacobian,
-                    bounds=(lq_all[free], uq_all[free]),
+                    bounds=bounds,
                     method="trf",
                     loss=options.loss,
                     max_nfev=options.max_nfev,
@@ -805,24 +834,14 @@ def fit_row(
     if order_fn is not None and not pinned:
         order = np.asarray(order_fn(p))
         if not np.array_equal(order, np.arange(k_all)):
-            free_order = [
-                int(np.flatnonzero(np.flatnonzero(free) == i)[0])
-                for i in order
-                if free[i]
-            ]
-            jac = jac[:, free_order]
+            # Phase ordering is only allowed when no parameter is fixed.
+            jac = jac[:, order]
             p = p[order]
             p0 = p0[order]
-            free = free[order]
             lower, upper = lower[order], upper[order]
-            scales = [scales[i] for i in order]
-            fixed_values = fixed_values[order]
-            q0_all = q0_all[order]
-            # the scaled bounds are derived from the bounds and the scales, so
-            # they are recomputed rather than permuted; the bootstrap below
-            # refits under `lq_all[free]`/`uq_all[free]` and would otherwise
-            # bound every phase by the bounds of another one
-            lq_all, uq_all = bounds_in_scale(lower, upper, scales)
+            scales = tuple(scales[i] for i in order)
+            # Bootstrap refits must use the reordered phase bounds.
+            bounds = bounds_in_scale(lower, upper, scales)
     cov_free, condition = covariance(jac, float(solution.cost), n, k)
     flags |= int(condition)
     unusable = condition != FitFlag.NONE
@@ -830,24 +849,28 @@ def fit_row(
     dpdq = scale_derivative(p, scales)
     se_q = np.sqrt(np.clip(np.diag(cov_free), 0.0, None))
     tq = float(student_t.ppf(1.0 - (1.0 - options.ci_level) / 2.0, max(n - k, 1)))
-    se_p = np.full(k_all, np.nan)
-    # a parameter near the largest double has an infinite `dp/dq`, and so an
-    # infinite standard error (`NaN` for a standard error of zero)
-    with np.errstate(over="ignore", invalid="ignore"):
-        se_p[free] = se_q * np.abs(dpdq[free])
-    lo_q, hi_q = q_all.copy(), q_all.copy()
-    lo_q[free] = q_all[free] - tq * se_q
-    hi_q[free] = q_all[free] + tq * se_q
-    ci_low = np.where(free, from_scale(lo_q, scales), np.nan)
-    ci_high = np.where(free, from_scale(hi_q, scales), np.nan)
-    corr = np.full((k_all, k_all), np.nan)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    # Avoid masked gathers and scatters for the common all-free fit.
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         corr_free = cov_free / np.outer(se_q, se_q)
-    corr[np.ix_(free, free)] = corr_free
+        if all_free:
+            se_p = se_q * np.abs(dpdq)
+            ci_low = from_scale(q_all - tq * se_q, scales)
+            ci_high = from_scale(q_all + tq * se_q, scales)
+            corr = corr_free
+        else:
+            se_p = np.full(k_all, np.nan)
+            se_p[free] = se_q * np.abs(dpdq[free])
+            lo_q, hi_q = q_all.copy(), q_all.copy()
+            lo_q[free] -= tq * se_q
+            hi_q[free] += tq * se_q
+            ci_low = np.where(free, from_scale(lo_q, scales), np.nan)
+            ci_high = np.where(free, from_scale(hi_q, scales), np.nan)
+            corr = np.full((k_all, k_all), np.nan)
+            corr[np.ix_(free, free)] = corr_free
     # parameters resting on a bound, measured relative to their start value so
     # that a lower bound of 0 (which is -inf on the log scale) is detected too
     tol = options.at_bound_tolerance
-    for i in np.flatnonzero(free):
+    for i in problem.free_indices:
         atol = tol * max(abs(float(p0[i])), 1e-300)
         for bound in (lower[i], upper[i]):
             if np.isfinite(bound) and np.isclose(p[i], bound, rtol=tol, atol=atol):
@@ -874,7 +897,7 @@ def fit_row(
                 derived_hi[name] = math.nan
                 continue
             grad = np.zeros(k)
-            for j, i in enumerate(np.flatnonzero(free)):
+            for j, i in enumerate(problem.free_indices):
                 h = 1e-6 * max(abs(q_all[i]), 1.0)
                 q_plus, q_minus = q_all.copy(), q_all.copy()
                 q_plus[i] += h
@@ -929,7 +952,7 @@ def fit_row(
         # are not finite, and such a replicate is skipped like a failed refit
         with np.errstate(over="ignore", invalid="ignore"):
             r_adj = (r - r.mean()) * math.sqrt(n / (n - k))
-        q_free = q_all[free]
+        q_free = q_all if all_free else q_all[free]
         rows_p: list[np.ndarray] = []
         rows_q: list[np.ndarray] = []
         rows_d: list[dict[str, float]] = []
@@ -953,7 +976,7 @@ def fit_row(
                         residuals_star,
                         q_free,
                         jac=jacobian,
-                        bounds=(lq_all[free], uq_all[free]),
+                        bounds=bounds,
                         method="trf",
                         loss=options.loss,
                         max_nfev=options.max_nfev,
@@ -1034,29 +1057,32 @@ def fit_row(
     )
 
 
-def _fit_row_job(
+def _fit_block(
     model: Model,
     options: FitOptions,
-    row: tuple[np.ndarray, np.ndarray, np.ndarray | None, int],
-) -> RowFit:
-    """Worker entry point for `fit_rows`: fit one row from its data and seed.
-
-    A module-level function so that it can be pickled for a
-    `ProcessPoolExecutor`. The model and the options come first, so that
-    `fit_rows` can bind them with `functools.partial`: they are then pickled
-    once per task of the pool instead of once per row, and a row sends only
-    its own arrays and its seed.
-
-    Args:
-        model: the model.
-        options: the options.
-        row: `(x, y, sd, seed)` of one row.
-
-    Returns:
-        The fit of the row.
-    """
-    x, y, sd, seed = row
-    return fit_row(model, x, y, sd, options, np.random.default_rng(int(seed)))
+    problem: _FitProblem,
+    block: tuple[
+        np.ndarray, np.ndarray, np.ndarray | None, np.ndarray, np.ndarray | None
+    ],
+) -> list[RowFit]:
+    """Receive one slice per field, keeping the seed of each original row."""
+    x, y, sd, seeds, guesses = block
+    rows = []
+    for i, seed in enumerate(seeds):
+        guess = None if guesses is None or np.isnan(guesses[i, 0]) else guesses[i]
+        rows.append(
+            fit_row(
+                model,
+                x[i],
+                y[i],
+                None if sd is None else sd[i],
+                options,
+                np.random.default_rng(int(seed)),
+                _prepared=problem,
+                _guess=guess,
+            )
+        )
+    return rows
 
 
 def fit_rows(
@@ -1097,20 +1123,43 @@ def fit_rows(
     Returns:
         One `RowFit` per row, in row order.
     """
-    _problem(model, options)  # Validate once before starting workers.
+    problem = _problem(model, options)
     n_rows = int(y.shape[0])
     rng = np.random.default_rng(options.seed)
     seeds = rng.integers(0, 2**32 - 1, size=n_rows)
-    rows = [
-        (x[i], y[i], None if sd is None else sd[i], int(seeds[i]))
-        for i in range(n_rows)
-    ]
+    guesses = model.batch_starts(x, y) if type(model) is MonoExp else None
+    # Restrict the lower threshold to the measured built-in model. A
+    # spawned worker cannot import a stdin or notebook entry point.
+    medium = type(model) is MonoExp and n_rows < FIT_FULL_POOL_THRESHOLD
     n_workers = resolve_workers(
-        options.n_workers, n_rows, threshold=FIT_WORKER_THRESHOLD
+        options.n_workers,
+        n_rows,
+        threshold=FIT_WORKER_THRESHOLD if medium else FIT_FULL_POOL_THRESHOLD,
+        max_workers=4 if medium else 8,
     )
-    job = functools.partial(_fit_row_job, model, options)
+    if options.n_workers is None and n_workers > 1:
+        main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+        if (
+            not main_file
+            or str(main_file).startswith("<")
+            or "<locals>" in type(model).__qualname__
+        ):
+            n_workers = 1
+    job = functools.partial(_fit_block, model, options, problem)
     if n_workers > 1 and n_rows > 1:
         chunksize = max(1, n_rows // (4 * n_workers))
+        blocks = []
+        for start in range(0, n_rows, chunksize):
+            part = slice(start, start + chunksize)
+            blocks.append(
+                (
+                    x[part],
+                    y[part],
+                    None if sd is None else sd[part],
+                    seeds[part],
+                    None if guesses is None else guesses[part],
+                )
+            )
         logger.debug(
             "fit: %d rows over %d processes, chunksize %d",
             n_rows,
@@ -1119,7 +1168,7 @@ def fit_rows(
         )
         try:
             with worker_pool("process", n_workers) as pool:
-                return list(pool.map(job, rows, chunksize=chunksize))
+                return [row for result in pool.map(job, blocks) for row in result]
         except BrokenProcessPool:
             # a worker died (killed by the operating system, or by a crash in
             # a native extension); the pool is shared, so it is dropped before
@@ -1131,8 +1180,8 @@ def fit_rows(
             )
             evict("process", n_workers)
             with worker_pool("process", n_workers) as pool:
-                return list(pool.map(job, rows, chunksize=chunksize))
-    return [job(row) for row in rows]
+                return [row for result in pool.map(job, blocks) for row in result]
+    return job((x, y, sd, seeds, guesses))
 
 
 def _as_rows(

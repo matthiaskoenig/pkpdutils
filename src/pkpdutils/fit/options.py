@@ -87,10 +87,10 @@ class FitOptions(BaseModel):
             robust loss they are approximations
         n_starts: number of start points (Latin hypercube in the start box)
         seed: seed of the start point sampling and the bootstrap
-        n_workers: worker processes of a batch fit, one row per job (never the
-            starts of a single row). `None` is automatic: the calling process
-            up to 2 000 rows, where a batch does not earn back the start-up of
-            the workers, and one worker per core, at most 8, above it; `1` is
+        n_workers: worker processes for blocks of rows. The automatic default
+            uses up to 4 processes for 500-1 999 MonoExp rows and up to 8
+            for any model from 2 000 rows. Interactive calls stay serial.
+            Startup can dominate a single medium fit. `1` is
             always serial and `n > 1` uses that many workers, which is how a
             smaller batch of expensive rows (several starts, a residual
             bootstrap) asks for the pool. The workers start with `forkserver`

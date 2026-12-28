@@ -45,7 +45,14 @@ from typing import Any, Literal, Self
 import numpy as np
 import pandas as pd
 import xarray as xr
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
 from pkpdutils.units import Q_, Quantity, check_dose_unit, is_per_bodyweight, parse_unit
 
@@ -400,18 +407,41 @@ class Dosing(BaseModel):
         Returns:
             The protocol.
         """
-        return cls.model_validate(cls._single_fields(dose))
-
-    @staticmethod
-    def _single_fields(dose: Dose) -> dict[str, Any]:
-        """Pass raw fields to the enclosing validator to validate only once."""
-        return {
-            "amounts": [dose.amount],
-            "times": [dose.time],
-            "durations": None if dose.duration is None else [dose.duration],
-            "unit": dose.unit,
-            "route": dose.route,
-        }
+        # model_copy(update=...) can bypass Dose validation. Only take this
+        # shortcut for well-formed scalars, leaving coercion and errors to
+        # the general protocol validator.
+        amount, time, duration = dose.amount, dose.time, dose.duration
+        if (
+            type(amount) is float
+            and math.isfinite(amount)
+            and amount >= 0
+            and type(time) is float
+            and math.isfinite(time)
+            and isinstance(dose.unit, str)
+            and isinstance(dose.route, Route)
+            and (
+                (type(duration) is float and math.isfinite(duration) and duration > 0)
+                if dose.route is Route.IV_INFUSION
+                else duration is None
+            )
+        ):
+            check_dose_unit(dose.unit)
+            return cls.model_construct(
+                amounts=np.array([amount]),
+                times=np.array([time]),
+                durations=None if duration is None else np.array([duration]),
+                unit=dose.unit,
+                route=dose.route,
+            )
+        return cls.model_validate(
+            {
+                "amounts": [amount],
+                "times": [time],
+                "durations": None if duration is None else [duration],
+                "unit": dose.unit,
+                "route": dose.route,
+            }
+        )
 
     @classmethod
     def from_doses(cls, doses: Sequence[Dose]) -> "Dosing":
@@ -676,9 +706,9 @@ class Timecourse(BaseModel):
             raise ValueError(
                 f"'value' has length {value.size}, 'time' has length {time.size}"
             )
-        if np.isnan(time).any():
-            raise ValueError("'time' contains NaN")
         if not np.isfinite(time).all():
+            if np.isnan(time).any():
+                raise ValueError("'time' contains NaN")
             raise ValueError("'time' must be finite")
         order = _time_order(time, "'time' contains duplicate values")
 
@@ -759,10 +789,16 @@ class Timecourse(BaseModel):
             return data
         if data.get("dosing") is not None:
             raise ValueError("Give 'dose' or 'dosing', not both")
-        data["dosing"] = (
-            dose if isinstance(dose, Dosing) else Dosing._single_fields(dose)
-        )
+        data["dosing"] = dose
         return data
+
+    @field_validator("dosing", mode="wrap")
+    @classmethod
+    def _protocol(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler
+    ) -> Dosing | None:
+        """Validate a single dose once, including copies with unchecked updates."""
+        return Dosing.single(value) if isinstance(value, Dose) else handler(value)
 
     @model_validator(mode="after")
     def _check_units(self) -> Self:
@@ -3247,7 +3283,11 @@ class Timecourses:
         self._checked_units = units
 
     def _timecourse_at(
-        self, arrays: "_SampleArrays", index: tuple[int, ...], label: Any
+        self,
+        arrays: "_SampleArrays",
+        index: tuple[int, ...],
+        label: Any,
+        dosing: Dosing | None = None,
     ) -> Timecourse:
         """Build the `Timecourse` of one sample from the arrays of the batch.
 
@@ -3263,6 +3303,7 @@ class Timecourses:
             arrays: the arrays of the batch.
             index: the position of the sample along the sample dimensions.
             label: label of the sample, `None` without sample dimensions.
+            dosing: single dose already validated during iteration, if available.
 
         Returns:
             The timecourse.
@@ -3299,7 +3340,8 @@ class Timecourses:
             limit = float(arrays.lloq[index])
             if np.isfinite(limit):
                 data["lloq"] = limit
-        dosing = self._dosing_at(arrays, index)
+        if dosing is None:
+            dosing = self._dosing_at(arrays, index)
         if dosing is not None:
             data["dosing"] = dosing
         curve = data["time"]
@@ -3983,13 +4025,66 @@ class Timecourses:
         index = self._position(indexers, by_label=True)
         return self._timecourse_at(arrays, index, self._label_at(arrays, index))
 
+    def _single_doses(self, arrays: _SampleArrays) -> Iterator[Dosing | None]:
+        """Validate single doses by column in bounded blocks, in sample order.
+
+        A missing or malformed dose falls back to the same path as isel.
+        Copy each slice since a frozen protocol still holds mutable arrays.
+        """
+        amounts, times, durations = (
+            arrays.dose_amount,
+            arrays.dose_time,
+            arrays.dose_duration,
+        )
+        shape = (*self.sample_shape, 1)
+        if (
+            amounts is None
+            or times is None
+            or durations is None
+            or any(
+                a.shape != shape or a.dtype.kind not in "fiu"
+                for a in (amounts, times, durations)
+            )
+        ):
+            return
+        assert arrays.dose_unit is not None
+        block = 1024
+        for start in range(0, amounts.size, block):
+            part = slice(start, start + block)
+            a = np.asarray(amounts.flat[part], dtype=np.float64)
+            t = np.asarray(times.flat[part], dtype=np.float64)
+            d = np.asarray(durations.flat[part], dtype=np.float64)
+            routes = None if arrays.routes is None else arrays.routes.flat[part]
+            infusion = (
+                arrays.route is Route.IV_INFUSION
+                if routes is None
+                else routes == Route.IV_INFUSION.value
+            )
+            valid = np.isfinite(a) & (a >= 0) & np.isfinite(t)
+            valid &= np.where(infusion, np.isfinite(d) & (d > 0), np.isnan(d))
+            for i, ok in enumerate(valid):
+                if not ok:
+                    yield None
+                    continue
+                route = arrays.route if routes is None else Route(routes[i])
+                self._check_units_once(arrays)
+                yield Dosing.model_construct(
+                    amounts=a[i : i + 1].copy(),
+                    times=t[i : i + 1].copy(),
+                    durations=d[i : i + 1].copy()
+                    if route is Route.IV_INFUSION
+                    else None,
+                    unit=arrays.dose_unit,
+                    route=route,
+                )
+
     def __iter__(self) -> Iterator[Timecourse]:
         """Iterate over the timecourses in C order of the sample dimensions."""
         arrays = self._sample_arrays()
+        doses = self._single_doses(arrays)
         for index in np.ndindex(*self.sample_shape):
-            position = tuple(int(i) for i in index)
             yield self._timecourse_at(
-                arrays, position, self._label_at(arrays, position)
+                arrays, index, self._label_at(arrays, index), next(doses, None)
             )
 
     def to_dataframe(self) -> pd.DataFrame:
