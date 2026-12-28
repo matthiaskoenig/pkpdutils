@@ -479,7 +479,7 @@ def profile_once(case: EngineCase, forced: bool) -> dict[str, float]:
     boundaries = (
         (engine, "batch_dict", "input"),
         (engine, "options_dict", "input"),
-        (engine, "unsupported_reason", "dispatch"),
+        (engine, "dispatch_reason", "dispatch"),
         (engine, "run_kernel", "adaptation"),
         (pkpdutils_core, "analyze_batch", "binding"),
         (module, "run_analysis_rows", "python"),

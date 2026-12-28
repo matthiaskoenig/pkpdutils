@@ -2210,3 +2210,33 @@ def test_iteration_validates_invalid_dose_when_reached() -> None:
     assert next(curves).label == "a"
     with pytest.raises(ValueError, match="non-negative"):
         next(curves)
+
+
+def test_iteration_copies_complete_shared_grid_and_checks_units_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    batch = Timecourses.from_arrays(
+        T,
+        V,
+        time_unit="hr",
+        unit="mg/l",
+        dose=Dose(amount=100, unit="mg"),
+        sd=0.1 * V,
+        n=np.full_like(V, 4.0),
+    )
+    calls = []
+    check = Timecourses._check_units_once
+
+    def track(self: Timecourses, arrays: Any) -> None:
+        calls.append(self)
+        check(self, arrays)
+
+    monkeypatch.setattr(Timecourses, "_check_units_once", track)
+    curves = list(batch)
+    assert len(calls) == 1
+    for key in ("time", "value", "sd", "se", "n"):
+        field = getattr(curves[0], key)
+        assert field.dtype == np.float64 and field.flags.writeable
+        assert not np.shares_memory(field, batch.ds[key].values)
+        assert not np.shares_memory(field, getattr(curves[1], key))
+    assert curves[0] == batch.isel(individual=0)

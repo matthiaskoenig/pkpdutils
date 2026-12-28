@@ -195,6 +195,29 @@ class MonoExp(Model):
         return {"thalf": LN2 / p[1], "auc": p[0] / p[1]}
 
     @staticmethod
+    def derived_gradients(
+        p: np.ndarray, dpdq: np.ndarray
+    ) -> dict[str, np.ndarray] | None:
+        """Half-life and AUC gradients on the search scale, before fixing parameters."""
+        a, k = p
+        if not (k > 0 and math.isfinite(k) and math.isfinite(a)):
+            return None
+        relative_rate = dpdq[1] / k
+        half_rate = -(LN2 / k) * relative_rate
+        area_rate = -(a / k) * relative_rate
+        area_amplitude = dpdq[0] / k
+        if not (
+            math.isfinite(half_rate)
+            and math.isfinite(area_rate)
+            and math.isfinite(area_amplitude)
+        ):
+            return None
+        return {
+            "thalf": np.array([0.0, half_rate]),
+            "auc": np.array([area_amplitude, area_rate]),
+        }
+
+    @staticmethod
     def batch_starts(x: np.ndarray, y: np.ndarray) -> np.ndarray | None:
         """Centered log-linear starts on a shared grid. NaN requests the row fallback."""
         if len(y) < 2 or x.shape[1] < 3 or not np.isfinite(x[0]).all():

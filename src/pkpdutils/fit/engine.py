@@ -647,6 +647,15 @@ def _embed(cov_free: np.ndarray, free: np.ndarray, k_all: int) -> np.ndarray:
     return cov
 
 
+def _critical_value(level: float, df: int) -> float:
+    """Two-sided Student t critical value for a row's residual degrees of freedom."""
+    require_scipy("fit")
+    from scipy.special import stdtrit
+
+    probability = 1.0 - (1.0 - level) / 2.0
+    return math.inf if probability == 1.0 else float(stdtrit(df, probability))
+
+
 def fit_row(
     model: Model,
     x: np.ndarray,
@@ -657,6 +666,7 @@ def fit_row(
     *,
     _prepared: _FitProblem | None = None,
     _guess: np.ndarray | None = None,
+    _critical: float | None = None,
 ) -> RowFit:
     """Fit one row from one or several start points and compute its statistics.
 
@@ -679,13 +689,13 @@ def fit_row(
         rng: random generator of the start points
         _prepared: validated layout shared by the batch
         _guess: optional precomputed MonoExp start
+        _critical: shared critical value for fully observed rows
 
     Returns:
         The fit of the row.
     """
     require_scipy("fit")
     from scipy.optimize import least_squares
-    from scipy.stats import t as student_t
 
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
@@ -848,7 +858,11 @@ def fit_row(
     q_all = to_scale(p, scales)
     dpdq = scale_derivative(p, scales)
     se_q = np.sqrt(np.clip(np.diag(cov_free), 0.0, None))
-    tq = float(student_t.ppf(1.0 - (1.0 - options.ci_level) / 2.0, max(n - k, 1)))
+    tq = (
+        _critical
+        if _critical is not None and n == x.size
+        else _critical_value(options.ci_level, n - k)
+    )
     # Avoid masked gathers and scatters for the common all-free fit.
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         corr_free = cov_free / np.outer(se_q, se_q)
@@ -872,8 +886,12 @@ def fit_row(
     tol = options.at_bound_tolerance
     for i in problem.free_indices:
         atol = tol * max(abs(float(p0[i])), 1e-300)
-        for bound in (lower[i], upper[i]):
-            if np.isfinite(bound) and np.isclose(p[i], bound, rtol=tol, atol=atol):
+        # Same asymmetric tolerance as np.isclose, including exact equality.
+        value = float(p[i])
+        for bound in (float(lower[i]), float(upper[i])):
+            if math.isfinite(bound) and (
+                value == bound or abs(value - bound) <= atol + tol * abs(bound)
+            ):
                 flags |= int(FitFlag.AT_BOUND)
     # derived parameters with the delta method. A parameter which ended at
     # zero or beyond the range of `float64` has a non-finite search-scale
@@ -890,22 +908,32 @@ def fit_row(
     usable_gradient = bool(np.all(np.isfinite(q_all)))
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         derived = model.derived(p)
+        gradients = (
+            model.derived_gradients(p, dpdq)
+            if type(model) is MonoExp and usable_gradient and not unusable
+            else None
+        )
         for name, value in derived.items():
             if not usable_gradient:
                 derived_se[name] = math.nan
                 derived_lo[name] = math.nan
                 derived_hi[name] = math.nan
                 continue
-            grad = np.zeros(k)
-            for j, i in enumerate(problem.free_indices):
-                h = 1e-6 * max(abs(q_all[i]), 1.0)
-                q_plus, q_minus = q_all.copy(), q_all.copy()
-                q_plus[i] += h
-                q_minus[i] -= h
-                grad[j] = (
-                    model.derived(from_scale(q_plus, scales))[name]
-                    - model.derived(from_scale(q_minus, scales))[name]
-                ) / (2 * h)
+            if gradients is not None:
+                grad = gradients[name]
+                if not all_free:
+                    grad = grad[free]
+            else:
+                grad = np.zeros(k)
+                for j, i in enumerate(problem.free_indices):
+                    h = 1e-6 * max(abs(q_all[i]), 1.0)
+                    q_plus, q_minus = q_all.copy(), q_all.copy()
+                    q_plus[i] += h
+                    q_minus[i] -= h
+                    grad[j] = (
+                        model.derived(from_scale(q_plus, scales))[name]
+                        - model.derived(from_scale(q_minus, scales))[name]
+                    ) / (2 * h)
             var_d = math.nan if unusable else float(grad @ cov_free @ grad)
             se_d = math.sqrt(var_d) if var_d >= 0 else math.nan
             derived_se[name] = se_d
@@ -1061,6 +1089,7 @@ def _fit_block(
     model: Model,
     options: FitOptions,
     problem: _FitProblem,
+    critical: float | None,
     block: tuple[
         np.ndarray, np.ndarray, np.ndarray | None, np.ndarray, np.ndarray | None
     ],
@@ -1079,6 +1108,7 @@ def _fit_block(
                 options,
                 np.random.default_rng(int(seed)),
                 _prepared=problem,
+                _critical=critical,
                 _guess=guess,
             )
         )
@@ -1145,7 +1175,9 @@ def fit_rows(
             or "<locals>" in type(model).__qualname__
         ):
             n_workers = 1
-    job = functools.partial(_fit_block, model, options, problem)
+    df = y.shape[1] - problem.free_indices.size
+    critical = _critical_value(options.ci_level, df) if df > 0 and n_rows else None
+    job = functools.partial(_fit_block, model, options, problem, critical)
     if n_workers > 1 and n_rows > 1:
         chunksize = max(1, n_rows // (4 * n_workers))
         blocks = []

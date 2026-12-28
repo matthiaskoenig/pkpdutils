@@ -1,14 +1,11 @@
 """The cross-check of the two engines every test of the suite runs under.
 
-The analysis runs in the rust kernel of `pkpdutils.nca.engine` where that
-build carries it and in the python core otherwise, and the decision is taken
-by a predicate of the host which forwards to the kernel's own
-(`engine.unsupported_reason` and `pkpdutils_core.is_supported`) and answers
-itself only the three conditions about the python objects. The forwarding is
-the authority and the host's own conditions are the part which can drift
-silently and permanently: a condition which stops accepting some shape sends
-it down the python path, the numbers are still right, and nothing ever
-complains.
+Normal dispatch checks host-only constraints before calling the Rust
+analysis. That call checks native support while converting its inputs once.
+The test hook independently asks both predicates about each batch, including
+those that run in Python. A host predicate that routes an eligible batch
+away from the kernel can silently lose performance while returning correct
+numbers.
 
 That is measured rather than feared. A predicate mutated to refuse every
 batch whose unit is not `mg/l` leaves `tests/nca/test_engine.py` green at 57
@@ -428,7 +425,10 @@ class CrossCheck:
         try:
             return self._kernel(timecourses, options, units=units, prepared=prepared)
         except engine.UnsupportedError as refusal:
-            self.refusals.append(str(refusal))
+            # Normal dispatch asks the kernel directly. An expected refusal
+            # is different from a disagreement with its own predicate.
+            if self._predicate(timecourses, options, prepared=prepared) is None:
+                self.refusals.append(str(refusal))
             raise
 
 
@@ -477,6 +477,22 @@ def engine_cross_check(
         The cross-check of this test.
     """
     check = CrossCheck(engine.unsupported_reason, engine.run_kernel)
+    # Exercise normal dispatch and still check both full predicates on
+    # every request. Comparison mode already calls unsupported_reason.
+    dispatch = engine.dispatch_reason
+
+    def checked_dispatch(
+        prepared: engine.KernelInput, *, comparing: bool
+    ) -> str | None:
+        actual = dispatch(prepared, comparing=comparing)
+        if not comparing:
+            expected = check.unsupported_reason(
+                prepared.timecourses, prepared.options, prepared=prepared
+            )
+            assert actual is None or actual == expected
+        return actual
+
+    monkeypatch.setattr(engine, "dispatch_reason", checked_dispatch)
     monkeypatch.setattr(engine, "unsupported_reason", check.unsupported_reason)
     monkeypatch.setattr(engine, "run_kernel", check.run_kernel)
     request.node.stash[CHECK_KEY] = check
