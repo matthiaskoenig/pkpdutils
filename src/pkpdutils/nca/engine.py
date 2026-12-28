@@ -881,16 +881,22 @@ def kernel_result(
     # Each bootstrap replicate is an independent kernel row. Count the
     # actual work for automatic plans, including a single large group.
     work_rows = timecourses.n_samples
-    if (
-        options.resolve_uncertainty(timecourses.has_uncertainty)
-        is UncertaintyMethod.BOOTSTRAP
-    ):
+    method = options.resolve_uncertainty(timecourses.has_uncertainty)
+    max_workers = 8
+    if method is UncertaintyMethod.BOOTSTRAP:
         work_rows *= options.n_boot
+    elif method is UncertaintyMethod.DELTA:
+        # Each point perturbs a whole curve. Estimate work relative to a
+        # 12-point curve, but only independent samples can run concurrently.
+        work_rows = work_rows * timecourses.n_time**2 // 12
+        max_workers = min(max_workers, timecourses.n_samples)
     return dict(
         analyze(
             batch,
             kernel_options,
-            n_workers=resolve_workers(options.n_workers, work_rows),
+            n_workers=resolve_workers(
+                options.n_workers, work_rows, max_workers=max_workers
+            ),
         )
     )
 

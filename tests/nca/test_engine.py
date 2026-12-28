@@ -2128,3 +2128,36 @@ def test_bootstrap_workers_count_replicates(monkeypatch: pytest.MonkeyPatch) -> 
         curves, NCAOptions(n_boot=20_000, uncertainty=UncertaintyMethod.DELTA)
     )
     assert plans == [4, 1, 1]
+
+
+def test_delta_workers_count_points_and_limit_workers_to_curves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plans = []
+
+    def analyze(*args: Any, n_workers: int | None) -> dict[str, Any]:
+        plans.append(n_workers)
+        return {}
+
+    monkeypatch.setattr(pkpdutils_core, "analyze_batch", analyze)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 16)
+    for count, width, workers in [
+        (40, 12, None),
+        (40, 256, None),
+        (4, 256, None),
+        (40, 256, 1),
+    ]:
+        values = np.ones((count, width))
+        curves = Timecourses.from_arrays(
+            np.arange(width),
+            values,
+            time_unit="hr",
+            unit="mg/l",
+            dims=("subject",),
+            sd=values * 0.1,
+            dose=IV_DOSE,
+        )
+        engine.kernel_result(
+            curves, NCAOptions(uncertainty=UncertaintyMethod.DELTA, n_workers=workers)
+        )
+    assert plans == [1, 8, 4, 1]

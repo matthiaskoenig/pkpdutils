@@ -156,6 +156,7 @@ tcs = Timecourses.from_arrays(
 )
 print(tcs.ds)
 print(tcs.sel(individual="s2"))  # a Timecourse
+print(tcs.sizes.ravel().tolist())  # lengths in sample order, without building curves
 for tc in tcs:  # iteration over the samples
     print(tc.label)
 ```

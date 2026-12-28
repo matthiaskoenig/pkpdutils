@@ -194,6 +194,43 @@ class MonoExp(Model):
         """Half-life and area."""
         return {"thalf": LN2 / p[1], "auc": p[0] / p[1]}
 
+    @staticmethod
+    def batch_starts(x: np.ndarray, y: np.ndarray) -> np.ndarray | None:
+        """Centered log-linear starts on a shared grid. NaN requests the row fallback."""
+        if len(y) < 2 or x.shape[1] < 3 or not np.isfinite(x[0]).all():
+            return None
+        grid = np.asarray(x[0], dtype=np.float64)
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            center = grid.mean()
+            dx = grid - center
+            ss = np.sum(dx * dx)
+            # Avoid loss of rank and extreme ranges. The general initializer
+            # handles ill-conditioned grids, rising curves and missing points.
+            if not np.isfinite(ss) or ss <= np.finfo(float).eps * center * center:
+                return None
+            starts = np.full((len(y), 2), np.nan)
+            block = max(1, 65536 // grid.size)
+            for i in range(0, len(y), block):
+                rows = y[i : i + block]
+                valid = (x[i : i + block] == grid).all(axis=1)
+                valid &= (np.isfinite(rows) & (rows > 0)).all(axis=1)
+                if not valid.any():
+                    continue
+                logs = np.log(rows[valid], dtype=np.float64)
+                means = logs.mean(axis=1)
+                slopes = np.sum((logs - means[:, None]) * dx, axis=1) / ss
+                amplitude = np.exp(means - slopes * center)
+                keep = (
+                    (slopes < 0)
+                    & np.isfinite(slopes)
+                    & np.isfinite(amplitude)
+                    & (amplitude > 0)
+                )
+                indices = i + np.flatnonzero(valid)[keep]
+                starts[indices, 0] = amplitude[keep]
+                starts[indices, 1] = -slopes[keep]
+        return starts
+
     def initial_guess(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """From the log-linear regression of the positive points."""
         slope, intercept = log_linear_regression(x, y)
