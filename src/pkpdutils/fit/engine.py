@@ -54,6 +54,7 @@ import xarray as xr
 
 from pkpdutils._optional import require_scipy
 from pkpdutils.fit.model import Model, parameter_unit_expression
+from pkpdutils.fit.models_exponential import MonoExp
 from pkpdutils.fit.options import FitFlag, FitOptions, ParameterScale, Weighting
 from pkpdutils.fit.result import FitResult
 from pkpdutils.parallel import evict, resolve_workers, worker_pool
@@ -704,6 +705,23 @@ def fit_row(
         """The weighted residuals of the free parameters."""
         return (ys - model.predict(xs, full_p(q_free))) / sqrt_var
 
+    # A subclass may implement a different prediction. Only the exact model
+    # has this derivative. Bootstrap refits change y, leaving it unchanged.
+    if type(model) is MonoExp:
+        prediction_jacobian = model.jacobian
+
+        def residual_jacobian(q_free: np.ndarray) -> np.ndarray:
+            """Apply the chain rule, weighting and free-parameter mask."""
+            p = full_p(q_free)
+            jac = prediction_jacobian(xs, p)
+            jac *= -scale_derivative(p, scales)
+            jac /= sqrt_var[:, None]
+            return jac[:, free]
+
+        jacobian = residual_jacobian
+    else:
+        jacobian = "2-point"
+
     starts = _starts(
         q0_all[free],
         lq_all[free],
@@ -744,6 +762,7 @@ def fit_row(
                 solution: Any = least_squares(
                     residuals,
                     q_start,
+                    jac=jacobian,
                     bounds=(lq_all[free], uq_all[free]),
                     method="trf",
                     loss=options.loss,
@@ -933,6 +952,7 @@ def fit_row(
                     sol_star: Any = least_squares(
                         residuals_star,
                         q_free,
+                        jac=jacobian,
                         bounds=(lq_all[free], uq_all[free]),
                         method="trf",
                         loss=options.loss,
